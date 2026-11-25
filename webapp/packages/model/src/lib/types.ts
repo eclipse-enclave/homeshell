@@ -144,6 +144,8 @@ export interface SessionCapabilities {
   note?: string;
   /** Where opening the session takes the user: `ide` for a host IDE attached to it; a terminal when absent. */
   opensIn?: 'ide';
+  /** Whether the session can take an image (`POST {s}/image`), whatever its state now. */
+  attachImage?: boolean;
 }
 
 /** A session's capabilities with the defaults filled in: live, no take-over, no warning. */
