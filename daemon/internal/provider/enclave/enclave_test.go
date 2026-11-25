@@ -143,6 +143,12 @@ type fakeCLI struct {
 	// ideCalls records each OpenIDE call; ideErr fails it.
 	ideCalls []ideCall
 	ideErr   error
+	// imagePath is what ImportImage returns, importErr fails it, onImport runs
+	// inside it, and imports records each call.
+	imagePath string
+	importErr error
+	onImport  func(importCall)
+	imports   []importCall
 }
 
 // ideCall records a fakeCLI.OpenIDE call.
@@ -155,6 +161,23 @@ func (f *fakeCLI) OpenIDE(_ context.Context, dir, ide, container string) error {
 	defer f.mu.Unlock()
 	f.ideCalls = append(f.ideCalls, ideCall{dir: dir, ide: ide, container: container})
 	return f.ideErr
+}
+
+// importCall records a fakeCLI.ImportImage call.
+type importCall struct {
+	dir, container string
+	image          []byte
+}
+
+func (f *fakeCLI) ImportImage(_ context.Context, dir, container string, image []byte) (string, error) {
+	call := importCall{dir: dir, container: container, image: image}
+	f.mu.Lock()
+	f.imports = append(f.imports, call)
+	f.mu.Unlock()
+	if f.onImport != nil {
+		f.onImport(call)
+	}
+	return f.imagePath, f.importErr
 }
 
 // runCall records a fakeCLI.Run call, so a test can assert on the flags the
