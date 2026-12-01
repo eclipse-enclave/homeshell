@@ -5,7 +5,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import type { Provider } from '@homeshell/model';
+import type { Provider, SessionProviderOptions } from '@homeshell/model';
 
 import { CATEGORIES, SettingsView } from './settings-view';
 import { SettingsProvider } from './use-settings';
@@ -34,6 +34,25 @@ const providers: Provider[] = [
       maxConcurrentSessions: 0,
       detectsWaiting: false,
     },
+  },
+];
+
+// GET /api/session-options: what a Default agent can be.
+const sessionOptions: SessionProviderOptions[] = [
+  {
+    providerId: 'local',
+    label: 'Local System',
+    options: [{ id: 'claude', label: 'Claude Code' }],
+  },
+  {
+    providerId: 'enclave',
+    label: 'Eclipse Enclave',
+    defaultOptionId: 'theia',
+    options: [
+      { id: 'claude', label: 'Claude' },
+      { id: 'theia', label: 'Theia IDE' },
+      { id: 'theia-next', label: 'Theia IDE (Next)' },
+    ],
   },
 ];
 
@@ -99,6 +118,9 @@ describe('SettingsView', () => {
         if (init?.method === 'POST' && url === '/api/notifications/test') {
           notificationTests.push(JSON.parse(init.body as string));
           return { ok: true, json: async () => ({ channels: [] }) } as Response;
+        }
+        if (url === '/api/session-options') {
+          return { ok: true, json: async () => sessionOptions } as Response;
         }
         return { ok: true, json: async () => null } as Response;
       })
@@ -495,9 +517,32 @@ describe('SettingsView', () => {
     );
   });
 
-  it('tags daemon-only fields as applying when supported', () => {
+  it('lists the session options on offer as Default agent choices', async () => {
     renderView({ category: 'sessions' });
-    expect(screen.getAllByText('applies when supported').length).toBeGreaterThan(0);
+    const select = screen.getByLabelText('Default agent') as HTMLSelectElement;
+    await within(select).findByRole('option', { name: 'Theia IDE (Next)' });
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      "Eclipse Enclave's default: Theia IDE",
+      'Claude Code',
+      'Claude',
+      'Theia IDE',
+      'Theia IDE (Next)',
+    ]);
+    // Each provider's options sit under its name, which cannot be picked; the
+    // provider default under Default, so it lines up with them.
+    expect(Array.from(select.querySelectorAll('optgroup')).map((g) => g.label)).toEqual([
+      'Default',
+      'Local System',
+      'Eclipse Enclave',
+    ]);
+    expect(select.value).toBe('');
+    await waitFor(() => expect(select.disabled).toBe(false));
+    fireEvent.change(select, { target: { value: 'enclave/theia-next' } });
+    await waitFor(() =>
+      expect(lastPut().sessions.defaultAgent).toMatchObject({
+        value: 'enclave/theia-next',
+      })
+    );
   });
 
   it('reflects and changes the daemon log level', () => {

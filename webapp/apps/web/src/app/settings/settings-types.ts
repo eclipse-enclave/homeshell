@@ -110,7 +110,8 @@ export const DEFAULT_SETTINGS: Settings = {
     confirmRemove: true,
   },
   sessions: {
-    defaultAgent: { value: 'claude', useLastUsed: false },
+    // Empty defers to a provider's own default (Enclave's `tool`), else the first option.
+    defaultAgent: { value: '', useLastUsed: false },
     previewLines: 20,
   },
   providers: {
