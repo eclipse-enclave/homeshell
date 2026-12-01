@@ -79,7 +79,7 @@ Capabilities are what clients gate on. Two kinds:
 - Why `ConfigValidator`: JSON Schema cannot state git's branch-name rules, and a rule checked in
   the asynchronous `Create` would surface minutes later as an `error` workstream instead of a `400`.
 
-- A provider can also set `capabilities` on a single session; see
+- A provider can also set `capabilities` and `details` on a single session; see
   the API's [Sessions](API.md#sessions) section.
 
 ## Wiring

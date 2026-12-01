@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -886,6 +887,24 @@ func TestRestartingSessionIsStarting(t *testing.T) {
 			}
 			if during.State != domain.SessionStarting {
 				t.Errorf("while the container came up: %+v; want it starting", during)
+			}
+		})
+	}
+}
+
+// While it restarts, a session names the container the restart brings up: its own, or under a new name, the new one.
+func TestRestartingSessionNamesItsContainer(t *testing.T) {
+	for name, renaming := range map[string]bool{"under its own name": false, "under a new name": true} {
+		t.Run(name, func(t *testing.T) {
+			session := prepareRestartOf(t, renaming)
+			var during domain.Session
+			session.cli.onRun = func() { during = rows(t, session.provider, session.project)[session.ref.SessionID] }
+			if err := session.run(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			want := []domain.SessionDetail{{Label: "Container", Value: session.target()}}
+			if !reflect.DeepEqual(during.Details, want) {
+				t.Errorf("details while restarting = %+v, want %+v", during.Details, want)
 			}
 		})
 	}
