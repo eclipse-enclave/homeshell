@@ -151,6 +151,12 @@ export function sessionCapabilities(
   return { live: true, takeOver: false, ...session.capabilities };
 }
 
+/** One labelled value of a session, e.g. `{label: 'Container', value: 'enclave-…'}`. */
+export interface SessionDetail {
+  label: string;
+  value: string;
+}
+
 /** A single agent conversation running inside a workstream. */
 export interface Session {
   id: string;
@@ -190,6 +196,11 @@ export interface Session {
   restartable?: boolean;
   /** What HomeShell can do with the session; see {@link SessionCapabilities}. */
   capabilities?: SessionCapabilities;
+  /**
+   * Labelled values shown in the session's details, each with a button to copy
+   * the value, such as an Enclave session's container name.
+   */
+  details?: SessionDetail[];
   /**
    * The provider settings whose value differs from what the session would start
    * with now, in the provider's own names: its config changed since the session

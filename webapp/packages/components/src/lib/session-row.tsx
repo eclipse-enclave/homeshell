@@ -23,6 +23,7 @@ import {
 import { ActionConfirm } from './action-confirm';
 import { Button } from './button';
 import { useReturnFocus } from './focus-return';
+import { CopyablePath } from './copyable-path';
 import { PlayIcon, SquareIcon, TerminalIcon } from './icons';
 import { type ItemAction, runAction, useActionsMenu } from './item-actions';
 import { isDeleteKey, isModified } from './keys';
@@ -1003,6 +1004,22 @@ export function SessionRow({
       )}
       {expanded && (
         <div className={styles.expanded} id={detailsId}>
+          {session.details?.length ? (
+            <dl className={styles.details}>
+              {session.details.map((detail) => (
+                <div key={detail.label} className={styles.detail}>
+                  <dt>{detail.label}</dt>
+                  <dd>
+                    <CopyablePath
+                      path={detail.value}
+                      copyLabel={`Copy ${detail.label.toLowerCase()}`}
+                      tabIndex={controlTabIndex}
+                    />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
           {preview ? (
             <>
               {/*

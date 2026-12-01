@@ -177,6 +177,26 @@ describe('SessionRow', () => {
     expect(onOpen).toHaveBeenCalled();
   });
 
+  it('lists the details the daemon gives, each with a copy button', () => {
+    const container = 'enclave-codex-0123456789ab';
+    renderRow({
+      session: {
+        ...session('running'),
+        details: [{ label: 'Container', value: container }],
+      },
+    });
+    expect(screen.queryByText(container)).toBeNull();
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Toggle session details' })[0],
+    );
+    const details = screen.getByRole('term').closest('dl') as HTMLElement;
+    expect(within(details).getByRole('term').textContent).toBe('Container');
+    expect(within(details).getByText(container)).toBeTruthy();
+    expect(
+      within(details).getByRole('button', { name: 'Copy container' }),
+    ).toBeTruthy();
+  });
+
   it('renders the last preview line inline', () => {
     renderRow({
       session: { ...session('running'), preview: 'building\n$ done' },

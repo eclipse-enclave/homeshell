@@ -351,6 +351,9 @@ Paths are under `/api/projects/{projectId}`; `{ws}` stands for `/workstreams/{wo
   warnings a client shows before a stop or delete and before a take-over, and the `note` it shows
   on the session's row. Derived, never persisted. Providers' own capabilities are in
   [PROVIDERS.md](PROVIDERS.md#capabilities).
+- **Details** (`details: [{label, value}]`) are labelled values a client shows in the session's
+  details, each with a button to copy the value, such as an Enclave session's container name.
+  Authored by the provider, never persisted.
 - **Prompt** sends one line of text; body at most 64 KiB (`413`).
 - **Key** sends one of `up`, `down`, `left`, `right`, `enter`, `escape`, `tab`, for navigating
   an agent's menu (`provider.SessionKeys`); another key is `400`.

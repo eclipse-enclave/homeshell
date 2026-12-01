@@ -14,6 +14,8 @@ export interface CopyablePathProps {
   id?: string;
   /** For its copy button: -1 takes it out of the Tab order. */
   tabIndex?: number;
+  /** The copy button's name, for a value that is not a path. */
+  copyLabel?: string;
 }
 
 /**
@@ -26,6 +28,7 @@ export function CopyablePath({
   className,
   id,
   tabIndex,
+  copyLabel = 'Copy path',
 }: CopyablePathProps) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -55,8 +58,8 @@ export function CopyablePath({
         className={styles.copyButton}
         onClick={handleCopy}
         tabIndex={tabIndex}
-        aria-label="Copy path"
-        title={copied ? 'Copied!' : 'Copy path'}
+        aria-label={copyLabel}
+        title={copied ? 'Copied!' : copyLabel}
       >
         {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
       </button>

@@ -228,6 +228,8 @@ export interface ListedSession {
     takeOverWarning?: string;
     note?: string;
   };
+  /** Labelled values for the session's details, e.g. an Enclave session's container name. */
+  details?: { label: string; value: string }[];
 }
 
 /** The workstream's sessions as GET /api/projects lists them right now. */

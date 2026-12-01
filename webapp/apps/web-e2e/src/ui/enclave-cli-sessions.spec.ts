@@ -54,6 +54,17 @@ test.describe('Enclave sessions started with the CLI', () => {
 
       await expect(state).toHaveText('Running');
       await expect(row).toContainText(note);
+
+      // Its details name the container, with a button to copy it.
+      const toggleDetails = row
+        .getByRole('button', { name: 'Toggle session details' })
+        .first();
+      await toggleDetails.click();
+      await expect(row.getByRole('definition')).toContainText(container);
+      await expect(
+        row.getByRole('button', { name: 'Copy container' }),
+      ).toBeVisible();
+      await toggleDetails.click();
       await expect(
         row.getByPlaceholder('Send text to the session…'),
       ).toHaveCount(0);

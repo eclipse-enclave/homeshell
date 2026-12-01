@@ -229,6 +229,8 @@ container is Enclave's to manage.
 - **Available** when `enclave` is on `PATH` and meets the provider's CLI contract, and the
   session bridge can run (as for [Local System](#local-system)).
 - `OpenShell` opens a shell inside the container.
+- **Details:** every session names its container (`Container`), the name `docker` and `enclave`
+  commands take. `enclave ps` reports no Docker container ID.
 - **CLI sessions** started with the `enclave` CLI show up within one inventory check: a background
   one is attached and runs as HomeShell's own; a foreground one shows as running until it ends
   ([Enclave sessions](ARCHITECTURE.md#enclave-sessions)).

@@ -575,6 +575,17 @@ func TestReadoptionRefusesWhileTheRecordedBridgeAnswers(t *testing.T) {
 	}
 }
 
+// Every session names its container, for the user to find it with docker or enclave.
+func TestSessionNamesItsContainer(t *testing.T) {
+	p, cli, _, project := bridgeProvider(t)
+	listed(cli, project, cliSession(project.Path, true))
+	p.checkInventory(context.Background())
+	want := []domain.SessionDetail{{Label: "Container", Value: cliSessionName}}
+	if got := rows(t, p, project)[cliSessionName].Details; !reflect.DeepEqual(got, want) {
+		t.Errorf("details = %+v, want %+v", got, want)
+	}
+}
+
 func TestForegroundSessionCapabilities(t *testing.T) {
 	want := &foregroundCapabilities
 	tests := []struct {

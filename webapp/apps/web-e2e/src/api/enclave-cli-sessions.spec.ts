@@ -59,6 +59,9 @@ test.describe('Enclave sessions started with the CLI', () => {
       const adopted = await rowWhere(ws, background, 'idle');
       expect(adopted.provider).toBe('enclave');
       expect(adopted.title).toBe('Codex');
+      expect(adopted.details).toEqual([
+        { label: 'Container', value: background },
+      ]);
       expect(attaches(daemon.fixture)).toHaveLength(1);
 
       await daemon.restart();

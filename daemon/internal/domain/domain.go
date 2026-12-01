@@ -288,6 +288,10 @@ type Session struct {
 	// types into it), offers no take-over and needs no stop warning. Derived by
 	// the provider; never persisted.
 	Capabilities *SessionCapabilities `json:"capabilities,omitempty"`
+	// Details are labelled values a client shows in the session's details,
+	// each with a button to copy the value, such as an Enclave session's
+	// container name. Derived by the provider; never persisted.
+	Details []SessionDetail `json:"details,omitempty"`
 	// Replaces is the ID of the session this one goes on from under a new ID; the
 	// store carries the old session's title and launch config over to it when it
 	// is first listed. Set by the provider and kept; never serialized.
@@ -310,6 +314,13 @@ type SessionCapabilities struct {
 	// Note is what the session's row says about where it runs, such as why
 	// HomeShell neither shows nor types into it.
 	Note string `json:"note,omitempty"`
+}
+
+// SessionDetail is one labelled value of a session, such as "Container" and
+// the container's name; a client shows it as given, with a copy button.
+type SessionDetail struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 // LaunchConfig is what a session was last (re)started with: its provider, the
