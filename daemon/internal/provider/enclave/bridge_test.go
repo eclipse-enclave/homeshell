@@ -91,7 +91,7 @@ func (b *testBridge) AttachCommand(target string) []string {
 func bridgeProvider(t *testing.T) (*Provider, *fakeCLI, *testBridge, provider.ProjectRef) {
 	t.Helper()
 	dir := t.TempDir()
-	cli := &fakeCLI{available: true, runResult: "enclave-codex-0123456789ab-hs-134", tools: []string{"claude", "codex", "theia"}}
+	cli := &fakeCLI{available: true, runResult: "enclave-codex-0123456789ab-hs-134", tools: []string{"claude", "codex", "theia", "theia-next"}}
 	bridge := &testBridge{snap: sbridge.Snapshot{Screen: "Ready", OSCTitle: "✳ Codex"}}
 	p, err := NewWithBridge(cli, bridge, filepath.Join(t.TempDir(), "enclave-provider.json"))
 	if err != nil {

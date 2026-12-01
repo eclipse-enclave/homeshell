@@ -68,9 +68,12 @@ func TestInventoryAdopts(t *testing.T) {
 	}{
 		{"background", func(dir string) Container { return cliSession(dir, true) }, nil, true, true},
 		{"foreground", func(dir string) Container { return cliSession(dir, false) }, nil, true, false},
-		{"IDE profile", func(dir string) Container {
+		{"IDE profile in the background", func(dir string) Container {
 			return Container{Name: "enclave-theia-0123456789ab", Tool: "theia", Directory: dir, Status: "running", Background: true}
-		}, nil, false, false},
+		}, nil, true, true},
+		{"IDE profile in the foreground", func(dir string) Container {
+			return Container{Name: "enclave-theia-next-0123456789ab", Tool: "theia-next", Directory: dir, Status: "running"}
+		}, nil, true, false},
 		{"profile that is not an agent's", func(dir string) Container {
 			return Container{Name: "enclave-devbox-0123456789ab", Tool: "devbox", Directory: dir, Status: "running", Background: true}
 		}, nil, false, false},
@@ -586,22 +589,26 @@ func TestSessionNamesItsContainer(t *testing.T) {
 	}
 }
 
-func TestForegroundSessionCapabilities(t *testing.T) {
-	want := &foregroundCapabilities
+func TestSessionCapabilities(t *testing.T) {
 	tests := []struct {
 		name   string
+		tool   string
 		record bridgeRecord
 		want   *domain.SessionCapabilities
 	}{
-		{"live foreground", bridgeRecord{Foreground: true}, want},
-		{"stopped foreground", bridgeRecord{Foreground: true, State: domain.SessionStopped}, nil},
-		{"done foreground", bridgeRecord{Foreground: true, State: domain.SessionDone}, nil},
-		{"own session", bridgeRecord{}, nil},
+		{"live foreground", "codex", bridgeRecord{Foreground: true}, &foregroundCapabilities},
+		{"stopped foreground", "codex", bridgeRecord{Foreground: true, State: domain.SessionStopped}, nil},
+		{"done foreground", "codex", bridgeRecord{Foreground: true, State: domain.SessionDone}, nil},
+		{"own session", "codex", bridgeRecord{}, nil},
+		{"own IDE session", "theia-next", bridgeRecord{}, nil},
+		{"live foreground IDE session", "theia", bridgeRecord{Foreground: true}, &foregroundIDECapabilities},
+		{"done foreground IDE session", "theia", bridgeRecord{Foreground: true, State: domain.SessionDone}, nil},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			p, _, _, _ := bridgeProvider(t)
 			test.record.Container = cliSession("/proj", false)
+			test.record.Container.Tool = test.tool
 			if got := p.bridgeSession(test.record).Capabilities; !reflect.DeepEqual(got, test.want) {
 				t.Errorf("capabilities = %+v, want %+v", got, test.want)
 			}

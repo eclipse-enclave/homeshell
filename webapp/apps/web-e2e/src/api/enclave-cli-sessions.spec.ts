@@ -224,7 +224,7 @@ test.describe('Enclave sessions started with the CLI', () => {
     }
   });
 
-  test("skips another daemon's and IDE containers", async () => {
+  test("skips another daemon's containers and profiles Enclave does not list", async () => {
     test.setTimeout(60_000);
     const { daemon, ws, dir } = await setUp();
     try {
@@ -235,11 +235,11 @@ test.describe('Enclave sessions started with the CLI', () => {
         background: true,
       });
       cliContainer(daemon.fixture, {
-        name: 'enclave-theia-0123456789ab',
+        name: 'enclave-devbox-0123456789ab',
         session: '',
         dir,
         background: true,
-        tool: 'theia',
+        tool: 'devbox',
       });
       // A third one, adopted, shows the checks have run.
       cliContainer(daemon.fixture, {
@@ -251,6 +251,45 @@ test.describe('Enclave sessions started with the CLI', () => {
       await rowWhere(ws, background, 'idle');
       await afterChecks(daemon.fixture);
       expect((await ws.sessions()).map((s) => s.id)).toEqual([background]);
+      expect(attaches(daemon.fixture)).toHaveLength(1);
+    } finally {
+      await ws.remove();
+      await daemon.stop();
+    }
+  });
+
+  test('adopts Theia IDE sessions', async () => {
+    test.setTimeout(60_000);
+    const { daemon, ws, dir } = await setUp();
+    const ideForeground = 'enclave-theia-next-0123456789ab';
+    const ideBackground = 'enclave-theia-next-0123456789ab-ide';
+    try {
+      // `enclave --tool theia-next` in a terminal, and one in the background.
+      cliContainer(daemon.fixture, {
+        name: ideForeground,
+        session: '',
+        dir,
+        background: false,
+        tool: 'theia-next',
+      });
+      cliContainer(daemon.fixture, {
+        name: ideBackground,
+        session: 'ide',
+        dir,
+        background: true,
+        tool: 'theia-next',
+      });
+      const listed = await rowWhere(ws, ideForeground, 'running');
+      expect(listed.capabilities).toEqual({
+        live: false,
+        takeOver: true,
+        stopWarning:
+          'It runs in a terminal; stopping it ends the session there too.',
+        takeOverWarning:
+          'This ends the session in its terminal and starts it again in HomeShell.',
+        note: 'Running in a terminal. HomeShell cannot show its screen or send it text.',
+      });
+      await pollFor(`${ideBackground} listed`, () => ws.session(ideBackground));
       expect(attaches(daemon.fixture)).toHaveLength(1);
     } finally {
       await ws.remove();
