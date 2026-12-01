@@ -1066,6 +1066,31 @@ echo '{"schemaVersion":"1","kind":"config","options":{"allow_domains":{"kind":"s
 	}
 }
 
+// Config reports the tool Enclave's config selects, and none when its name is
+// null.
+func TestConfigReadsTheSelectedTool(t *testing.T) {
+	tests := []struct {
+		name string
+		tool string
+		want string
+	}{
+		{name: "selected", tool: `{"name":"theia-next","source":"global"}`, want: "theia-next"},
+		{name: "none selected", tool: `{"name":null,"source":"default"}`, want: ""},
+		{name: "not reported", tool: `null`, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cli := writeStubEnclave(t, `[ "$*" = "config --json" ] || { echo "unexpected args: $*" >&2; exit 9; }
+echo '{"schemaVersion":"1","kind":"config","tool":`+tt.tool+`,"options":{},"valid":true}'
+`)
+			got, err := cli.Config(context.Background(), t.TempDir(), "", nil)
+			if err != nil || got.Tool != tt.want {
+				t.Errorf("Config = %+v, %v; want tool %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
 func TestConfigReportsAFailure(t *testing.T) {
 	cli := writeStubEnclave(t, "echo 'unknown command \"config\"' >&2; exit 1\n")
 	if _, err := cli.Config(context.Background(), t.TempDir(), "claude", nil); err == nil || !strings.Contains(err.Error(), `unknown command "config"`) {
@@ -1110,17 +1135,24 @@ func TestFeaturesReportsAFailure(t *testing.T) {
 	}
 }
 
-// Tools offers only the enabled tools, labelled with Enclave's display name.
+// Tools offers only the enabled tools, labelled with Enclave's display name, and
+// marks those installed from an extension, including one replacing a built-in,
+// with the source they were added from when Enclave recorded one.
 func TestToolsReadsTheEnabledTools(t *testing.T) {
 	cli := writeStubEnclave(t, `
 [ "$*" = "tools list --json" ] || { echo "unexpected args: $*" >&2; exit 9; }
-echo '{"schemaVersion":"1","kind":"tool","extensions":[{"name":"claude","displayName":"Claude Code","source":"builtin","enabled":true,"managed":false},{"name":"gemini","displayName":"Gemini CLI","source":"builtin","enabled":false,"managed":false},{"name":"mytool","source":"user","enabled":true,"managed":false}]}'
+echo '{"schemaVersion":"1","kind":"tool","extensions":[{"name":"claude","displayName":"Claude Code","source":"builtin","enabled":true,"managed":false},{"name":"gemini","displayName":"Gemini CLI","source":"builtin","enabled":false,"managed":false},{"name":"mytool","source":"user","enabled":true,"managed":false},{"name":"antigravity","displayName":"Antigravity","source":"user","enabled":true,"managed":true,"origin":{"remote":"https://github.com/eclipse-enclave/enclave-extensions","source":"eclipse-enclave/enclave-extensions","commit":"c5f26c6"}},{"name":"codex","displayName":"Codex","source":"override","enabled":true,"managed":false},{"name":"old","displayName":"Old"}]}'
 `)
 	got, err := cli.Tools(context.Background())
 	if err != nil {
 		t.Fatalf("Tools: %v", err)
 	}
-	want := []Tool{{Name: "claude", Label: "Claude Code"}, {Name: "mytool", Label: "mytool"}}
+	want := []Tool{
+		{Name: "claude", Label: "Claude Code"},
+		{Name: "mytool", Label: "mytool", Extension: true},
+		{Name: "antigravity", Label: "Antigravity", Extension: true, Origin: "eclipse-enclave/enclave-extensions"},
+		{Name: "codex", Label: "Codex", Extension: true},
+	}
 	if !slices.Equal(got, want) {
 		t.Errorf("Tools = %+v; want %+v", got, want)
 	}

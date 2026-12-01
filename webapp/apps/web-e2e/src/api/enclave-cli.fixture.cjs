@@ -246,20 +246,40 @@ async function attachSession(name) {
 async function main() {
   fs.appendFileSync(fixturePath('calls'), `${JSON.stringify(args)}\n`);
   switch (args[0]) {
-    case 'tools':
+    case 'tools': {
+      const extensions = [
+        { name: 'codex', displayName: 'Codex', enabled: true, source: 'builtin' },
+        {
+          name: 'theia-next',
+          displayName: 'Theia IDE (Next)',
+          enabled: true,
+          source: 'builtin',
+        },
+        // The tools a test lists in `tools`, one per line.
+        ...extraTools().map((name) => ({
+          name,
+          displayName: name,
+          enabled: true,
+          source: 'builtin',
+        })),
+      ];
+      // External control: `extension-tool` also lists a tool installed from an
+      // extension (source `user`), with the source `enclave tools add` was given.
+      if (fs.existsSync(fixturePath('extension-tool'))) {
+        extensions.push({
+          name: 'antigravity',
+          displayName: 'Antigravity',
+          enabled: true,
+          source: 'user',
+          managed: true,
+          origin: { source: 'eclipse-enclave/enclave-extensions', commit: 'c5f26c6' },
+        });
+      }
       console.log(
-        JSON.stringify({
-          schemaVersion: '1',
-          kind: 'tool',
-          // Codex, Theia IDE (Next), and the tools a test lists in `tools`, one per line.
-          extensions: [
-            { name: 'codex', displayName: 'Codex', enabled: true },
-            { name: 'theia-next', displayName: 'Theia IDE (Next)', enabled: true },
-            ...extraTools().map((name) => ({ name, displayName: name, enabled: true })),
-          ],
-        }),
+        JSON.stringify({ schemaVersion: '1', kind: 'tool', extensions }),
       );
       break;
+    }
     case 'config': {
       // `--pass-env +NAME` adds to the (here empty) configured list, as Enclave
       // does; `old-pass-env` keeps the "+" as an Enclave before #181 did.
@@ -274,8 +294,22 @@ async function main() {
         options.pass_env = { kind: 'string_slice', value: passEnv };
       const inbox = imageInbox();
       if (inbox) options.image_inbox = { kind: 'bool', ...inbox };
+      // External control: `default-tool` holds the tool Enclave's config selects
+      // (its `tool` key), which `config` reports when asked without --tool.
+      const selected = fs.existsSync(fixturePath('default-tool'))
+        ? fs.readFileSync(fixturePath('default-tool'), 'utf8').trim()
+        : null;
       console.log(
-        JSON.stringify({ schemaVersion: '1', kind: 'config', options, valid: true }),
+        JSON.stringify({
+          schemaVersion: '1',
+          kind: 'config',
+          tool: {
+            name: args.includes('--tool') ? flag('--tool') : selected,
+            source: selected ? 'global' : 'default',
+          },
+          options,
+          valid: true,
+        }),
       );
       break;
     }

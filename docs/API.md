@@ -304,11 +304,13 @@ Paths are under `/api/projects/{projectId}`; `{ws}` stands for `/workstreams/{wo
 
 ### Sessions
 
-`{ws}` is as above; `{s}` stands for `{ws}/sessions/{sessionId}`.
+`{ws}` is as above; `{s}` stands for `{ws}/sessions/{sessionId}`. Only `session-options` is
+under `/api` itself, outside any project.
 
 | Endpoint | Request | Response |
 |---|---|---|
-| `GET {ws}/session-schemas` | | `[{providerId, label, options: [{id, label, schema}]}]` |
+| `GET /session-options` | | `[{providerId, label, defaultOptionId?, options: [{id, label, extension?, origin?}]}]` |
+| `GET {ws}/session-schemas` | | As `session-options`, each option with its `schema` |
 | `POST {ws}/sessions` | `{providerId, optionId, config}` | `202`, the `starting` placeholder |
 | `POST {s}/stop` | | |
 | `POST {s}/start` | | |
@@ -325,6 +327,13 @@ Paths are under `/api/projects/{projectId}`; `{ws}` stands for `/workstreams/{wo
 - **Schemas** list the session types each session provider offers in this workstream; `schema`
   is a JSON Schema the UI renders as the create form. Read per request, so catalog edits apply
   at once.
+- **Session options** list the same options outside any workstream and without forms, for picking
+  the [default agent](CONFIGURATION.md#sessions--agents).
+- **`defaultOptionId`** is the option the provider's own config names as its default, such as
+  Enclave's `tool`; absent when it names none or one not offered.
+- **`extension`** is true for an option the user installed from an extension rather than one built
+  into the provider, and **`origin`** names where it came from when known, such as the repository
+  given to `enclave tools add`. The UI shows the origin after the label, else "(installed extension)".
 - **Form keywords** beyond JSON Schema, which the UI reads but never works out itself:
   - `x-source`: where a field's default comes from, shown while the field holds it.
   - `x-inherited`: `{values, source}` a list already gets from elsewhere, shown locked and not part

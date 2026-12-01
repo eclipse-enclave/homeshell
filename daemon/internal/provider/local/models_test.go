@@ -159,3 +159,37 @@ func modelEnumOf(t *testing.T, schema json.RawMessage) []string {
 	}
 	return doc.Properties.Model.Enum
 }
+
+// The session options name the same agents as the schemas, in the same order,
+// without asking any agent for its models; none when no agent's CLI is installed.
+func TestSessionOptionsNameTheAgentsWithoutAskingThem(t *testing.T) {
+	rt := newFakeRuntime()
+	p := newForTest(t, rt, &fakeStore{})
+
+	schemas, err := p.SessionSchemas(context.Background(), provider.WorkstreamRef{})
+	if err != nil {
+		t.Fatalf("SessionSchemas: %v", err)
+	}
+	asked := len(rt.outputCalls)
+	rt.outputCalls = nil
+	opts, err := p.SessionOptions(context.Background())
+	if err != nil {
+		t.Fatalf("SessionOptions: %v", err)
+	}
+	if len(opts) != len(schemas) {
+		t.Fatalf("SessionOptions = %d entries, want %d, one per offered agent", len(opts), len(schemas))
+	}
+	for i, opt := range opts {
+		if opt.ID != schemas[i].ID || opt.Label != schemas[i].Label {
+			t.Errorf("option %d = %+v, want %s %q", i, opt, schemas[i].ID, schemas[i].Label)
+		}
+	}
+	if asked == 0 || len(rt.outputCalls) != 0 {
+		t.Errorf("asked agents %v for models; want none (the schemas asked %d)", rt.outputCalls, asked)
+	}
+
+	rt.availErr = errors.New("not on PATH")
+	if opts, err := p.SessionOptions(context.Background()); err != nil || len(opts) != 0 {
+		t.Errorf("SessionOptions without CLIs = %+v, %v; want none", opts, err)
+	}
+}

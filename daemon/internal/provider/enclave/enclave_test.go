@@ -96,6 +96,10 @@ type fakeCLI struct {
 
 	tools      []string
 	toolLabels map[string]string
+	// extensions names the tools installed from an extension, and origins where
+	// they were added from.
+	extensions map[string]bool
+	origins    map[string]string
 	listErrIn  map[string]error
 	toolsErr   error
 	runResult  string
@@ -117,10 +121,13 @@ type fakeCLI struct {
 	// config is the canned `enclave config` answer per tool, and features the
 	// feature catalogue; the counts let a test prove an answer is remembered.
 	// configWith, when set, answers a call that passes run flags instead.
-	config       map[string]sandboxschema.EffectiveConfig
-	configWith   func(tool string, flags []string) ResolvedConfig
-	configErr    error
-	configCalls  int
+	config      map[string]sandboxschema.EffectiveConfig
+	configWith  func(tool string, flags []string) ResolvedConfig
+	configErr   error
+	configCalls int
+	// selectedTool is the tool Enclave's config selects per directory: what
+	// `enclave config` without --tool reports.
+	selectedTool map[string]string
 	features     []sandboxschema.Feature
 	featuresErr  error
 	featureCalls int
@@ -285,7 +292,11 @@ func (f *fakeCLI) Config(ctx context.Context, dir, tool string, flags []string) 
 	if flags != nil && f.configWith != nil {
 		return f.configWith(tool, flags), nil
 	}
-	return ResolvedConfig{Options: f.config[tool], Valid: true}, nil
+	resolved := ResolvedConfig{Options: f.config[tool], Valid: true}
+	if tool == "" {
+		resolved.Tool = f.selectedTool[dir]
+	}
+	return resolved, nil
 }
 
 func (f *fakeCLI) Features(ctx context.Context, _ string) ([]sandboxschema.Feature, error) {
@@ -311,7 +322,9 @@ func (f *fakeCLI) Tools(_ context.Context) ([]Tool, error) {
 		if label == "" {
 			label = name
 		}
-		tools = append(tools, Tool{Name: name, Label: label})
+		tools = append(tools, Tool{
+			Name: name, Label: label, Extension: f.extensions[name], Origin: f.origins[name],
+		})
 	}
 	return tools, f.toolsErr
 }
@@ -436,7 +449,12 @@ func TestRemoveSessionStopsContainer(t *testing.T) {
 }
 
 func TestSessionSchemasReturnTools(t *testing.T) {
-	p := newForTest(t, &fakeCLI{available: true, tools: []string{"claude", "codex"}, toolLabels: map[string]string{"claude": "Claude Code", "codex": "OpenAI Codex CLI"}})
+	p := newForTest(t, &fakeCLI{
+		available: true, tools: []string{"claude", "codex"},
+		toolLabels: map[string]string{"claude": "Claude Code", "codex": "OpenAI Codex CLI"},
+		extensions: map[string]bool{"codex": true},
+		origins:    map[string]string{"codex": "acme/tools"},
+	})
 	opts, err := p.SessionSchemas(context.Background(), provider.WorkstreamRef{})
 	if err != nil {
 		t.Fatal(err)
@@ -449,6 +467,9 @@ func TestSessionSchemasReturnTools(t *testing.T) {
 	}
 	if opts[0].Label != "Claude Code" || opts[1].Label != "OpenAI Codex CLI" {
 		t.Errorf("labels = %q, %q; want Enclave's display names", opts[0].Label, opts[1].Label)
+	}
+	if opts[0].Extension || !opts[1].Extension || opts[1].Origin != "acme/tools" {
+		t.Errorf("options = %+v; want only codex installed from an extension, from acme/tools", opts)
 	}
 }
 
@@ -922,6 +943,102 @@ func TestCreateSessionVouchesOnlyForDefaultRootWorkstreamDirectories(t *testing.
 			}
 			if got := cli.runCalls[0].opts.SensitiveDirs; !slices.Equal(got, want) {
 				t.Errorf("SensitiveDirs = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// The session options name Enclave's tools without building their forms, and fall
+// back to the one profile every installation has.
+func TestSessionOptions(t *testing.T) {
+	tests := []struct {
+		name string
+		cli  *fakeCLI
+		want []provider.SessionOption
+	}{
+		{
+			name: "tools listed",
+			cli: &fakeCLI{available: true, tools: []string{"claude", "theia-next"},
+				toolLabels: map[string]string{"claude": "Claude Code", "theia-next": "Theia IDE (Next)"}},
+			want: []provider.SessionOption{{ID: "claude", Label: "Claude Code"}, {ID: "theia-next", Label: "Theia IDE (Next)"}},
+		},
+		{
+			name: "a tool from an extension",
+			cli: &fakeCLI{available: true, tools: []string{"claude", "antigravity"},
+				toolLabels: map[string]string{"antigravity": "Antigravity"}, extensions: map[string]bool{"antigravity": true},
+				origins: map[string]string{"antigravity": "eclipse-enclave/enclave-extensions"}},
+			want: []provider.SessionOption{
+				{ID: "claude", Label: "claude"},
+				{ID: "antigravity", Label: "Antigravity", Extension: true, Origin: "eclipse-enclave/enclave-extensions"},
+			},
+		},
+		{
+			name: "no tools",
+			cli:  &fakeCLI{available: true},
+			want: []provider.SessionOption{{ID: "claude", Label: "Claude"}},
+		},
+		{
+			name: "tools unreadable",
+			cli:  &fakeCLI{available: true, tools: []string{"codex"}, toolsErr: errors.New("boom")},
+			want: []provider.SessionOption{{ID: "claude", Label: "Claude"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := newForTest(t, tt.cli).SessionOptions(context.Background())
+			if err != nil || !slices.Equal(got, tt.want) {
+				t.Errorf("SessionOptions = %+v, %v; want %+v", got, err, tt.want)
+			}
+			if tt.cli.configCalls != 0 || tt.cli.featureCalls != 0 {
+				t.Errorf("asked enclave config %d and features %d times; want neither", tt.cli.configCalls, tt.cli.featureCalls)
+			}
+		})
+	}
+}
+
+// The default session option is the tool Enclave's own config selects: in the
+// workstream's directory inside one, so a project's config counts, and in the
+// home directory outside one.
+func TestDefaultSessionOption(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	tests := []struct {
+		name     string
+		ref      provider.WorkstreamRef
+		selected map[string]string
+		err      error
+		want     string
+	}{
+		{
+			name:     "workstream directory",
+			ref:      provider.WorkstreamRef{ProjectID: "proj-1", WorkstreamID: "ws1"},
+			selected: map[string]string{"/tmp/project/wt": "theia", home: "codex"},
+			want:     "theia",
+		},
+		{
+			name:     "outside a workstream",
+			selected: map[string]string{"/tmp/project/wt": "theia", home: "theia-next"},
+			want:     "theia-next",
+		},
+		{
+			name: "none selected",
+			ref:  provider.WorkstreamRef{ProjectID: "proj-1", WorkstreamID: "ws1"},
+			want: "",
+		},
+		{
+			name: "enclave cannot answer",
+			ref:  provider.WorkstreamRef{ProjectID: "proj-1", WorkstreamID: "ws1"},
+			err:  errors.New("boom"),
+			want: "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cli := &fakeCLI{available: true, configErr: tt.err}
+			p := sandboxProvider(t, cli)
+			cli.selectedTool = tt.selected
+			if got := p.DefaultSessionOption(context.Background(), tt.ref); got != tt.want {
+				t.Errorf("DefaultSessionOption = %q, want %q", got, tt.want)
 			}
 		})
 	}
