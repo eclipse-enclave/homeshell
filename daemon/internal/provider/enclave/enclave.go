@@ -484,6 +484,9 @@ func (p *Provider) Prompt(ctx context.Context, ref provider.SessionRef, text str
 	if err != nil {
 		return err
 	}
+	if err := refuseIDEInput(record); err != nil {
+		return err
+	}
 	return p.bridges.runtime.SendInput(ctx, record.target(), text)
 }
 
@@ -492,6 +495,9 @@ func (p *Provider) Prompt(ctx context.Context, ref provider.SessionRef, text str
 func (p *Provider) SendKey(ctx context.Context, ref provider.SessionRef, key string) error {
 	record, err := p.liveBridgeRecord(ref.SessionID)
 	if err != nil {
+		return err
+	}
+	if err := refuseIDEInput(record); err != nil {
 		return err
 	}
 	return p.bridges.runtime.SendKey(ctx, record.target(), key)

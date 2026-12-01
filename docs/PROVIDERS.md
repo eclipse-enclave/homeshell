@@ -234,8 +234,9 @@ container is Enclave's to manage.
 - **IDE sessions** (tool profiles `theia`, `theia-next`) open in the host IDE: `Open` runs
   `enclave <tool> <container>` (`provider/enclave/ide.go`) instead of attaching a terminal. It
   returns as soon as the command starts; a later failure of the IDE only goes to the daemon log.
-  Their capabilities say `opensIn: "ide"`. Why: their container runs no agent; Enclave opens the
-  IDE as it starts the container, and Open brings back a window that was closed.
+  Their capabilities say `opensIn: "ide"` and not live: no send box, and text and keys are
+  refused. Why: their container runs no agent; Enclave opens the IDE as it starts the container,
+  and Open brings back a window that was closed.
 - **CLI sessions** started with the `enclave` CLI show up within one inventory check: a background
   one is attached and runs as HomeShell's own; a foreground one shows as running until it ends
   ([Enclave sessions](ARCHITECTURE.md#enclave-sessions)).

@@ -706,6 +706,30 @@ func TestForegroundSessionRefusesInput(t *testing.T) {
 	}
 }
 
+// A Theia session started in the background has a bridge, but takes no text: its container runs no agent.
+func TestIDESessionRefusesInput(t *testing.T) {
+	p, cli, bridge, project := bridgeProvider(t)
+	container := Container{Name: "enclave-theia-next-0123456789ab-ide", Tool: "theia-next", Directory: project.Path,
+		Status: "running", SessionName: "ide", Background: true}
+	listed(cli, project, container)
+	p.checkInventory(context.Background())
+	if len(bridge.starts) != 1 {
+		t.Fatalf("attached %d times, want once", len(bridge.starts))
+	}
+	ref := provider.SessionRef{ProjectID: project.ID, SessionID: container.Name}
+	for name, err := range map[string]error{
+		"prompt":   p.Prompt(context.Background(), ref, "hello"),
+		"send key": p.SendKey(context.Background(), ref, "Enter"),
+	} {
+		if !errors.Is(err, provider.ErrCapabilityUnsupported) {
+			t.Errorf("%s: error = %v, want ErrCapabilityUnsupported", name, err)
+		}
+	}
+	if bridge.input != "" || bridge.key != "" {
+		t.Errorf("sent input %q and key %q, want neither", bridge.input, bridge.key)
+	}
+}
+
 func TestStopOfAForegroundSession(t *testing.T) {
 	tests := []struct {
 		name      string

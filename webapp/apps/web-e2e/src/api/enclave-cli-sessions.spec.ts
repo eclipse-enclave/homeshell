@@ -294,10 +294,18 @@ test.describe('Enclave sessions started with the CLI', () => {
         ws.session(ideBackground),
       );
       expect(attached.capabilities).toEqual({
-        live: true,
+        live: false,
         takeOver: false,
         opensIn: 'ide',
       });
+      // Its container runs no agent, so there is nothing to send text to.
+      const prompt = await daemon.api.post(
+        `${ws.base}/${ideBackground}/prompt`,
+        {
+          data: { text: 'hello' },
+        },
+      );
+      expect(prompt.status()).toBe(501);
 
       for (const name of [ideForeground, ideBackground]) {
         const opened = await daemon.api.post(`${ws.base}/${name}/open`, {

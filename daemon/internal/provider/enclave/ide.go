@@ -22,9 +22,10 @@ var ideTools = []string{"theia", "theia-next"}
 // opensInIDE is SessionCapabilities.OpensIn for a session that opens in its IDE.
 const opensInIDE = "ide"
 
-// ideCapabilities are a live IDE session's started in the background, shared by
-// every one of them and never mutated.
-var ideCapabilities = domain.SessionCapabilities{Live: true, OpensIn: opensInIDE}
+// ideCapabilities are an IDE session's started in the background, shared by
+// every one of them and never mutated. Not live: the container runs no agent,
+// so there is no screen worth showing and nothing to send text to.
+var ideCapabilities = domain.SessionCapabilities{OpensIn: opensInIDE}
 
 // foregroundIDECapabilities are a live IDE session's started in a terminal: a
 // foreground session's, opening in the IDE. A take-over has no conversation to
@@ -35,6 +36,15 @@ var foregroundIDECapabilities = func() domain.SessionCapabilities {
 	capabilities.TakeOverWarning = "This ends the session in its terminal and starts it again in HomeShell."
 	return capabilities
 }()
+
+// refuseIDEInput refuses text and keys for an IDE session, whose container
+// runs `sleep infinity` rather than an agent that would read them.
+func refuseIDEInput(record bridgeRecord) error {
+	if isIDETool(record.Container.Tool) {
+		return provider.ErrCapabilityUnsupported
+	}
+	return nil
+}
 
 // isIDETool reports whether tool is an IDE profile, whose sessions open in the
 // host IDE.
