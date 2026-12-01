@@ -258,7 +258,7 @@ test.describe('Enclave sessions started with the CLI', () => {
     }
   });
 
-  test('adopts Theia IDE sessions', async () => {
+  test('adopts Theia IDE sessions, which open in the IDE', async () => {
     test.setTimeout(60_000);
     const { daemon, ws, dir } = await setUp();
     const ideForeground = 'enclave-theia-next-0123456789ab';
@@ -288,9 +288,37 @@ test.describe('Enclave sessions started with the CLI', () => {
         takeOverWarning:
           'This ends the session in its terminal and starts it again in HomeShell.',
         note: 'Running in a terminal. HomeShell cannot show its screen or send it text.',
+        opensIn: 'ide',
       });
-      await pollFor(`${ideBackground} listed`, () => ws.session(ideBackground));
-      expect(attaches(daemon.fixture)).toHaveLength(1);
+      const attached = await pollFor(`${ideBackground} listed`, () =>
+        ws.session(ideBackground),
+      );
+      expect(attached.capabilities).toEqual({
+        live: true,
+        takeOver: false,
+        opensIn: 'ide',
+      });
+
+      for (const name of [ideForeground, ideBackground]) {
+        const opened = await daemon.api.post(`${ws.base}/${name}/open`, {
+          data: { mode: 'terminal' },
+        });
+        expect(opened.status()).toBe(200);
+        expect((await opened.json()).mode).toBe('ide');
+      }
+      // Open doesn't wait for the IDE, so its call may be logged a moment later, and the two
+      // IDE commands run side by side.
+      await expect
+        .poll(() =>
+          calls(daemon.fixture, 'theia-next')
+            .map((call) => call.join(' '))
+            .sort(),
+        )
+        .toEqual(
+          [`theia-next ${ideForeground}`, `theia-next ${ideBackground}`].sort(),
+        );
+      // The IDE opened, not a terminal.
+      expect(existsSync(join(daemon.fixture, 'terminal.json'))).toBe(false);
     } finally {
       await ws.remove();
       await daemon.stop();

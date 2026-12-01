@@ -135,6 +135,57 @@ test.describe('Enclave sessions started with the CLI', () => {
     }
   });
 
+  test('a Theia session started in a terminal is shown, and Open opens its IDE', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const daemon = await isolatedDaemon({ inventoryMs: 200 });
+    const browser = await browserServer(daemon);
+    const ws = await projectAndWorkstream(daemon);
+    const ide = 'enclave-theia-next-0123456789ab';
+    try {
+      const dir = join(daemon.root, 'project');
+      cliContainer(daemon.fixture, {
+        name: ide,
+        session: '',
+        dir,
+        background: false,
+        tool: 'theia-next',
+      });
+      cliContainer(daemon.fixture, {
+        name: container,
+        session: 'feature',
+        dir,
+        background: false,
+      });
+      await page.goto(browser.url);
+      await selectProject(page, basename(dir));
+      const card = page.getByRole('region', { name: 'Workstream enclave' });
+      const ideRow = card.locator(`[data-nav-id="${ide}"]`);
+      const agentRow = card.locator(`[data-nav-id="${container}"]`);
+
+      const ideOpen = ideRow.getByRole('button', { name: 'Open', exact: true });
+      await expect(ideOpen).toHaveAttribute(
+        'title',
+        /^Open this session in its IDE/,
+      );
+      await expect(
+        agentRow.getByRole('button', { name: 'Open', exact: true }),
+      ).toHaveAttribute('title', /^Open a terminal attached to this session/);
+
+      await ideOpen.click();
+      await expect
+        .poll(() => calls(daemon.fixture, 'theia-next'))
+        .toEqual([['theia-next', ide]]);
+      expect(existsSync(join(daemon.fixture, 'terminal.json'))).toBe(false);
+    } finally {
+      await page.close();
+      await browser.close();
+      await ws.remove();
+      await daemon.stop();
+    }
+  });
+
   // A daemon, a browser on it, and the project card, with an unnamed session
   // started in a terminal.
   async function unnamedInTerminal(page: Page) {

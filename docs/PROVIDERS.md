@@ -154,7 +154,7 @@ Session-provider capabilities:
 
 | | `local` | `enclave` | `fake` |
 |---|---|---|---|
-| Open modes | `terminal` | `terminal`, plus a container shell | `terminal`, shell, links |
+| Open modes | `terminal` | `terminal` (the IDE for an IDE session), plus a container shell | `terminal`, shell, links |
 | Max concurrent sessions | unlimited | unlimited | 3 in the demo |
 | Detects waiting | ✓ | | |
 | Prompt and keys | ✓ | ✓ | ✓ |
@@ -231,6 +231,11 @@ container is Enclave's to manage.
 - `OpenShell` opens a shell inside the container.
 - **Details:** every session names its container (`Container`), the name `docker` and `enclave`
   commands take. `enclave ps` reports no Docker container ID.
+- **IDE sessions** (tool profiles `theia`, `theia-next`) open in the host IDE: `Open` runs
+  `enclave <tool> <container>` (`provider/enclave/ide.go`) instead of attaching a terminal. It
+  returns as soon as the command starts; a later failure of the IDE only goes to the daemon log.
+  Their capabilities say `opensIn: "ide"`. Why: their container runs no agent; Enclave opens the
+  IDE as it starts the container, and Open brings back a window that was closed.
 - **CLI sessions** started with the `enclave` CLI show up within one inventory check: a background
   one is attached and runs as HomeShell's own; a foreground one shows as running until it ends
   ([Enclave sessions](ARCHITECTURE.md#enclave-sessions)).

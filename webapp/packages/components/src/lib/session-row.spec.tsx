@@ -197,6 +197,23 @@ describe('SessionRow', () => {
     ).toBeTruthy();
   });
 
+  // The daemon says where Open goes; the row only words it.
+  it.each([
+    [undefined, 'Open a terminal attached to this session'],
+    ['ide' as const, 'Open this session in its IDE'],
+  ])('says where Open goes when it opens in %s', (opensIn, tooltip) => {
+    renderRow({
+      session: {
+        ...session('running'),
+        capabilities: { live: true, takeOver: false, opensIn },
+      },
+      onOpen: vi.fn(),
+    });
+    expect(
+      screen.getByRole('button', { name: 'Open' }).getAttribute('title'),
+    ).toBe(`${tooltip} (Alt+O)`);
+  });
+
   it('renders the last preview line inline', () => {
     renderRow({
       session: { ...session('running'), preview: 'building\n$ done' },

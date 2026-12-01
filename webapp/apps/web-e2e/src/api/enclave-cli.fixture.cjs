@@ -224,6 +224,11 @@ async function main() {
     case 'attach':
       await attachSession(args[1]);
       break;
+    case 'theia':
+    case 'theia-next':
+      // Opens the host IDE on a container; the call log records it.
+      if (!readContainer(args[1])) throw new Error('session missing');
+      break;
     default:
       throw new Error(`unsupported operation: ${args[0]}`);
   }

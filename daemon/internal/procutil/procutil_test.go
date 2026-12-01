@@ -57,3 +57,32 @@ func TestStartAndReapReportsAFailedStart(t *testing.T) {
 		t.Fatal("StartAndReap() = nil for a missing binary, want the start error")
 	}
 }
+
+// StartAndReapThen hands the child's exit to onExit, after it has been reaped,
+// and still returns without waiting for it.
+func TestStartAndReapThenReportsTheExit(t *testing.T) {
+	tests := []struct {
+		name    string
+		cmd     *exec.Cmd
+		wantErr bool
+	}{
+		{"success", exec.Command("true"), false},
+		{"failure", exec.Command("sh", "-c", "exit 3"), true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			exited := make(chan error, 1)
+			if err := StartAndReapThen(test.cmd, func(err error) { exited <- err }); err != nil {
+				t.Fatalf("StartAndReapThen: %v", err)
+			}
+			select {
+			case err := <-exited:
+				if (err != nil) != test.wantErr {
+					t.Errorf("exit error = %v, want an error: %t", err, test.wantErr)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("onExit was never called")
+			}
+		})
+	}
+}

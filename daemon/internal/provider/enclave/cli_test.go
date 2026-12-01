@@ -381,6 +381,70 @@ func writeStubEnclave(t *testing.T, script string) *realCLI {
 	return &realCLI{binaryPath: path}
 }
 
+// OpenIDE runs `enclave <ide> <container>` from the session's directory, which
+// is where Enclave looks the container up.
+func TestOpenIDERunsTheIDECommandInTheDirectory(t *testing.T) {
+	record := filepath.Join(t.TempDir(), "record")
+	cli := writeStubEnclave(t, `echo "$PWD $*" > '`+record+`'`+"\n")
+	dir := t.TempDir()
+	if err := cli.OpenIDE(context.Background(), dir, "theia-next", "enclave-theia-next-abc-hs-1"); err != nil {
+		t.Fatalf("OpenIDE: %v", err)
+	}
+	// OpenIDE does not wait for the command, so neither can the test.
+	var got []byte
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		var err error
+		if got, err = os.ReadFile(record); err == nil && len(got) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the stub left no record: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	resolved, _ := filepath.EvalSymlinks(dir)
+	if want := resolved + " theia-next enclave-theia-next-abc-hs-1"; strings.TrimSpace(string(got)) != want {
+		t.Errorf("ran %q, want %q", strings.TrimSpace(string(got)), want)
+	}
+}
+
+// An enclave binary that cannot start is the one failure OpenIDE reports.
+func TestOpenIDEReportsACommandThatCannotStart(t *testing.T) {
+	cli := &realCLI{binaryPath: filepath.Join(t.TempDir(), "missing-enclave")}
+	if err := cli.OpenIDE(context.Background(), t.TempDir(), "theia", "c"); err == nil {
+		t.Fatal("OpenIDE of a missing binary succeeded, want an error")
+	}
+}
+
+// The IDE runs for as long as the user works in it: OpenIDE returns at once,
+// whether the IDE keeps running or fails later, which only goes to the log.
+func TestOpenIDEDoesNotWaitForTheIDE(t *testing.T) {
+	for name, script := range map[string]string{
+		"running": "sleep 1\n",
+		"failing": "sleep 1\necho 'Theia IDE is not installed' >&2\nexit 3\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cli := writeStubEnclave(t, script)
+			start := time.Now()
+			if err := cli.OpenIDE(context.Background(), t.TempDir(), "theia", "c"); err != nil {
+				t.Fatalf("OpenIDE: %v", err)
+			}
+			if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+				t.Errorf("OpenIDE took %s, want it to return at once", elapsed)
+			}
+		})
+	}
+}
+
+func TestTailWriterKeepsTheTail(t *testing.T) {
+	writer := &tailWriter{limit: 4}
+	_, _ = writer.Write([]byte("abc"))
+	_, _ = writer.Write([]byte("defg"))
+	if got := writer.String(); got != "defg" {
+		t.Errorf("kept %q, want %q", got, "defg")
+	}
+}
+
 // The command inside the container is agent-controlled, so its output is capped
 // rather than buffered until the deadline.
 func TestExecOutputStopsAtTheCap(t *testing.T) {

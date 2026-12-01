@@ -209,6 +209,10 @@ _Avoid_: yoloarena
 An Enclave session started with the `enclave` CLI rather than in HomeShell. HomeShell attaches to
 a background one and runs it as its own; a foreground one runs in the user's terminal.
 
+**IDE session**:
+An Enclave session of an IDE tool profile (`theia`, `theia-next`). Its container runs no agent,
+only the host IDE Enclave attaches to it, so Open opens that IDE and the session takes no text.
+
 **Sandbox**:
 The container an Enclave session runs in, together with its settings, which Enclave owns and
 HomeShell only passes through.

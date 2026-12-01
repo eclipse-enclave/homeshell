@@ -600,9 +600,11 @@ func TestSessionCapabilities(t *testing.T) {
 		{"stopped foreground", "codex", bridgeRecord{Foreground: true, State: domain.SessionStopped}, nil},
 		{"done foreground", "codex", bridgeRecord{Foreground: true, State: domain.SessionDone}, nil},
 		{"own session", "codex", bridgeRecord{}, nil},
-		{"own IDE session", "theia-next", bridgeRecord{}, nil},
+		{"own IDE session", "theia-next", bridgeRecord{}, &ideCapabilities},
+		{"stopped IDE session", "theia", bridgeRecord{State: domain.SessionStopped}, &ideCapabilities},
 		{"live foreground IDE session", "theia", bridgeRecord{Foreground: true}, &foregroundIDECapabilities},
-		{"done foreground IDE session", "theia", bridgeRecord{Foreground: true, State: domain.SessionDone}, nil},
+		{"done foreground IDE session", "theia", bridgeRecord{Foreground: true, State: domain.SessionDone},
+			&ideCapabilities},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -638,6 +640,37 @@ func TestForegroundSessionOpensAShell(t *testing.T) {
 	}
 	if bridge.dumps != 0 {
 		t.Errorf("Open captured the bridge %d times", bridge.dumps)
+	}
+}
+
+// A Theia session started with `enclave --tool theia-next` in a terminal is shown, and opens in its IDE rather than
+// in a shell in its container.
+func TestForegroundIDESessionOpensTheIDE(t *testing.T) {
+	p, cli, _, project := bridgeProvider(t)
+	container := Container{Name: "enclave-theia-next-0123456789ab", Tool: "theia-next", Directory: project.Path,
+		Status: "running"}
+	listed(cli, project, container)
+	p.checkInventory(context.Background())
+	row, shown := rows(t, p, project)[container.Name]
+	if !shown {
+		t.Fatal("the IDE session is not shown")
+	}
+	if row.Capabilities == nil || row.Capabilities.OpensIn != opensInIDE {
+		t.Errorf("capabilities = %+v, want it to open in the IDE", row.Capabilities)
+	}
+	launcher := &fakeLauncher{}
+	p.term = launcher
+	ref := provider.SessionRef{ProjectID: project.ID, SessionID: container.Name}
+	result, err := p.Open(context.Background(), ref, "terminal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ideCall{{dir: project.Path, ide: "theia-next", container: container.Name}}
+	if result.Mode != "ide" || !reflect.DeepEqual(cli.ideCalls, want) {
+		t.Errorf("open = %s with IDE calls %+v, want ide with %+v", result.Mode, cli.ideCalls, want)
+	}
+	if len(launcher.launched) != 0 {
+		t.Errorf("launched %q, want no terminal", launcher.launched)
 	}
 }
 

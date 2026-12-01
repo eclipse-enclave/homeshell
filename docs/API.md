@@ -294,7 +294,9 @@ Paths are under `/api/projects/{projectId}`; `{ws}` stands for `/workstreams/{wo
 - **Open** runs the default open mode; **open-with** runs `mode`, one of the workstream's
   `openModes` IDs.
 - **Open result:** `{mode, data}`. `data` depends on the mode. For a link it is
-  `{"target": "browser", "url": …}`, which the client opens in a tab.
+  `{"target": "browser", "url": …}`, which the client opens in a tab. A session's open may answer
+  with another mode than it was asked for: an Enclave IDE session opens with mode `ide`
+  ([Eclipse Enclave](PROVIDERS.md#eclipse-enclave)).
 - **Note** opens `NOTES.md` in the working directory with the desktop's default application,
   creating it first (`created`).
 
@@ -345,12 +347,13 @@ Paths are under `/api/projects/{projectId}`; `{ws}` stands for `/workstreams/{wo
   turns terminal, kept while it stays terminal, dropped when it runs again. A session first seen
   already terminal has it only if its provider reports when it ended. A daemon restart keeps it
   ([Persistence](ARCHITECTURE.md#persistence)).
-- **Capabilities** (`capabilities: {live, takeOver, stopWarning?, takeOverWarning?, note?}`) are
-  what a client may do with one session. Absent means the session is live (HomeShell sees and
-  types into it), offers no take-over and needs no warning. The provider authors the text: the
-  warnings a client shows before a stop or delete and before a take-over, and the `note` it shows
-  on the session's row. Derived, never persisted. Providers' own capabilities are in
-  [PROVIDERS.md](PROVIDERS.md#capabilities).
+- **Capabilities** (`capabilities: {live, takeOver, stopWarning?, takeOverWarning?, note?,
+  opensIn?}`) are what a client may do with one session. Absent means the session is live
+  (HomeShell sees and types into it), offers no take-over, needs no warning and opens in a
+  terminal. The provider authors the text: the warnings a client shows before a stop or delete
+  and before a take-over, and the `note` it shows on the session's row. `opensIn: "ide"` says
+  Open takes the user to a host IDE instead, which the Open button says. Derived, never
+  persisted. Providers' own capabilities are in [PROVIDERS.md](PROVIDERS.md#capabilities).
 - **Details** (`details: [{label, value}]`) are labelled values a client shows in the session's
   details, each with a button to copy the value, such as an Enclave session's container name.
   Authored by the provider, never persisted.

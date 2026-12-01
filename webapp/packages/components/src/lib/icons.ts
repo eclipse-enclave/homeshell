@@ -6,6 +6,7 @@
  */
 import type { LucideIcon, LucideProps } from 'lucide-react';
 import {
+  AppWindow,
   Check,
   ChevronDown,
   Copy,
@@ -44,6 +45,7 @@ function withDefaults(icon: LucideIcon): Icon {
 }
 
 // Pure, so a bundler drops the wrappers (and their Lucide icon) nobody uses.
+export const AppWindowIcon = /* @__PURE__ */ withDefaults(AppWindow);
 export const CheckIcon = /* @__PURE__ */ withDefaults(Check);
 export const ChevronDownIcon = /* @__PURE__ */ withDefaults(ChevronDown);
 export const CopyIcon = /* @__PURE__ */ withDefaults(Copy);

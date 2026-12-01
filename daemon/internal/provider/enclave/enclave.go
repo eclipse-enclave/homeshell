@@ -364,10 +364,14 @@ func (p *Provider) projectPath(projectID string) (string, bool) {
 	return "", false
 }
 
-// Open launches a terminal window attached to the container.
+// Open launches a terminal window attached to the container, or for an IDE
+// profile's session the host IDE on it (ide.go).
 func (p *Provider) Open(ctx context.Context, ref provider.SessionRef, mode string) (provider.OpenResult, error) {
 	if mode != "terminal" {
 		return provider.OpenResult{}, fmt.Errorf("unsupported open mode %q", mode)
+	}
+	if record, ok := p.bridgeRecordFor(ref.SessionID); ok && isIDETool(record.Container.Tool) {
+		return p.openIDE(ctx, ref, record)
 	}
 	record, err := p.liveBridgeRecord(ref.SessionID)
 	if errors.Is(err, provider.ErrCapabilityUnsupported) && record.takeOver() {

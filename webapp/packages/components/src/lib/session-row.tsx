@@ -24,7 +24,7 @@ import { ActionConfirm } from './action-confirm';
 import { Button } from './button';
 import { useReturnFocus } from './focus-return';
 import { CopyablePath } from './copyable-path';
-import { PlayIcon, SquareIcon, TerminalIcon } from './icons';
+import { AppWindowIcon, PlayIcon, SquareIcon, TerminalIcon } from './icons';
 import { type ItemAction, runAction, useActionsMenu } from './item-actions';
 import { isDeleteKey, isModified } from './keys';
 import { controlTabIndexFor, listItemKeyShortcuts } from './list-navigation';
@@ -344,7 +344,9 @@ export function SessionRow({
     takeOver: canTakeOver,
     takeOverWarning,
     note,
+    opensIn,
   } = sessionCapabilities(session);
+  const opensInIDE = opensIn === 'ide';
   const takeOverable = onTakeOver && canTakeOver && session.restartable;
   // The warning is about ending a running session; an ended one has nothing to end.
   const liveWarning = isSessionTerminal(session.state)
@@ -835,7 +837,13 @@ export function SessionRow({
           {!ended && (
             <Button
               className={controls.compact}
-              icon={<TerminalIcon size={13} />}
+              icon={
+                opensInIDE ? (
+                  <AppWindowIcon size={13} />
+                ) : (
+                  <TerminalIcon size={13} />
+                )
+              }
               onClick={open.run}
               disabled={open.disabled}
               tabIndex={controlTabIndex}
@@ -846,7 +854,9 @@ export function SessionRow({
                 (!onOpen
                   ? 'Not yet implemented'
                   : openable
-                    ? 'Open a terminal attached to this session'
+                    ? opensInIDE
+                      ? 'Open this session in its IDE'
+                      : 'Open a terminal attached to this session'
                     : 'Session is not running')
               }
             >

@@ -138,6 +138,21 @@ type fakeCLI struct {
 	// session name, so a continue under a name without one fails, as the agent finds nothing to continue.
 	// A run that starts fresh gives its container one.
 	conversations map[string]bool
+	// ideCalls records each OpenIDE call; ideErr fails it.
+	ideCalls []ideCall
+	ideErr   error
+}
+
+// ideCall records a fakeCLI.OpenIDE call.
+type ideCall struct {
+	dir, ide, container string
+}
+
+func (f *fakeCLI) OpenIDE(_ context.Context, dir, ide, container string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ideCalls = append(f.ideCalls, ideCall{dir: dir, ide: ide, container: container})
+	return f.ideErr
 }
 
 // runCall records a fakeCLI.Run call, so a test can assert on the flags the
@@ -447,6 +462,94 @@ func TestOpenTerminal(t *testing.T) {
 	want := terminal.HoldOnFailure(bridge.AttachCommand(bridgeTarget(created.ID))...)
 	if len(launcher.launched) != 1 || !slices.Equal(launcher.launched[0], want) {
 		t.Fatalf("launched=%v want=%v", launcher.launched, want)
+	}
+}
+
+// An IDE profile's container runs `sleep infinity`, so its session opens in the
+// host IDE Enclave attaches to it — `enclave <tool> <container>`, from the
+// session's directory — and no terminal opens.
+func TestOpenIDESessionOpensTheIDE(t *testing.T) {
+	for _, tool := range []string{"theia", "theia-next"} {
+		t.Run(tool, func(t *testing.T) {
+			container := "enclave-" + tool + "-abcdef012345-hs-1"
+			cli := &fakeCLI{available: true, containers: map[string][]Container{
+				"/proj": {{Name: container, SessionName: "hs-1", Tool: tool, Directory: "/proj", Background: true}},
+			}}
+			p := storedProject(t, cli, "proj1", "/proj")
+			launcher := &fakeLauncher{}
+			p.term = launcher
+
+			result, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "proj1", WorkstreamID: "w", SessionID: container}, "terminal")
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			if result.Mode != "ide" || !strings.Contains(string(result.Data), `"target":"ide"`) {
+				t.Errorf("result = %s %s, want the ide target", result.Mode, result.Data)
+			}
+			want := []ideCall{{dir: "/proj", ide: tool, container: container}}
+			if !slices.Equal(cli.ideCalls, want) {
+				t.Errorf("OpenIDE calls = %+v, want %+v", cli.ideCalls, want)
+			}
+			if len(launcher.launched) != 0 {
+				t.Errorf("launched %d terminals, want none", len(launcher.launched))
+			}
+		})
+	}
+}
+
+// An IDE command that cannot start reaches the user as Open's error. A failure
+// after it started only goes to the log (cli.go, OpenIDE).
+func TestOpenIDESessionReportsAFailedIDE(t *testing.T) {
+	container := "enclave-theia-abcdef012345-hs-1"
+	cli := &fakeCLI{available: true, ideErr: errors.New("theia: IDE not installed"), containers: map[string][]Container{
+		"/proj": {{Name: container, SessionName: "hs-1", Tool: "theia", Directory: "/proj", Background: true}},
+	}}
+	p := storedProject(t, cli, "proj1", "/proj")
+
+	_, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "proj1", SessionID: container}, "terminal")
+	if err == nil || !strings.Contains(err.Error(), "IDE not installed") {
+		t.Fatalf("Open error = %v, want the IDE's failure", err)
+	}
+}
+
+// An ended IDE session has no container to open the IDE on.
+func TestOpenIDESessionThatEndedIsStopped(t *testing.T) {
+	container := "enclave-theia-abcdef012345-hs-1"
+	cli := &fakeCLI{available: true, containers: map[string][]Container{
+		"/proj": {{Name: container, SessionName: "hs-1", Tool: "theia", Directory: "/proj", Status: "exited", Background: true}},
+	}}
+	p := storedProject(t, cli, "proj1", "/proj")
+
+	_, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "proj1", SessionID: container}, "terminal")
+	if !errors.Is(err, provider.ErrSessionStopped) {
+		t.Errorf("Open error = %v, want ErrSessionStopped", err)
+	}
+	if len(cli.ideCalls) != 0 {
+		t.Errorf("OpenIDE calls = %+v, want none", cli.ideCalls)
+	}
+}
+
+// An IDE session of another project is not opened through this one, and is
+// unknown there whether it runs or not: its state is not that project's to see.
+func TestOpenIDESessionChecksTheProject(t *testing.T) {
+	for _, status := range []string{"running", "exited"} {
+		t.Run(status, func(t *testing.T) {
+			container := "enclave-theia-abcdef012345-hs-1"
+			cli := &fakeCLI{available: true, containers: map[string][]Container{
+				"/proj": {{Name: container, SessionName: "hs-1", Tool: "theia", Directory: "/proj", Status: status,
+					Background: true}},
+			}}
+			p := storedProject(t, cli, "proj1", "/proj")
+
+			_, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "other", SessionID: container},
+				"terminal")
+			if err == nil || !strings.Contains(err.Error(), `unknown project "other"`) {
+				t.Errorf("Open error = %v, want the unknown project", err)
+			}
+			if len(cli.ideCalls) != 0 {
+				t.Errorf("OpenIDE calls = %+v, want none", cli.ideCalls)
+			}
+		})
 	}
 }
 

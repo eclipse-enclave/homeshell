@@ -27,6 +27,7 @@ import (
 
 	"github.com/creack/pty"
 
+	"github.com/eclipsesource/homeshell/daemon/internal/procutil"
 	"github.com/eclipsesource/homeshell/daemon/internal/provider/enclave/sandboxschema"
 )
 
@@ -75,6 +76,12 @@ type CLI interface {
 	// list --json`. Which of them a session gets is its `features` option, from
 	// Config.
 	Features(ctx context.Context, projectDir string) ([]sandboxschema.Feature, error)
+
+	// OpenIDE opens the host IDE an IDE tool profile names (`theia`, `theia-next`)
+	// on a running container, via `enclave <ide> <container>` run from dir. It
+	// returns as soon as the command has started: only a failure to start it is an
+	// error, a later one is logged.
+	OpenIDE(ctx context.Context, dir, ide, container string) error
 }
 
 // RunOpts are the options passed to `enclave run`.
@@ -903,6 +910,56 @@ func marshalJSON(v any) json.RawMessage {
 // AttachCommand resolves the same executable used for lifecycle operations.
 func (c *realCLI) AttachCommand(container string) []string {
 	return []string{c.binary(), "attach", container}
+}
+
+// maxIDEStderr caps the error output of `enclave <ide>` kept for the log: the
+// IDE may log for hours, and only the tail says why it failed.
+const maxIDEStderr = 4 << 10
+
+func (c *realCLI) OpenIDE(_ context.Context, dir, ide, container string) error {
+	// Not bound to the request's context: the IDE outlives the request that
+	// opened it. Its own process group keeps it out of the daemon's signals.
+	cmd := exec.Command(c.binary(), ide, container)
+	cmd.Dir = dir
+	stderr := &tailWriter{limit: maxIDEStderr}
+	cmd.Stderr = stderr
+	ownProcessGroup(cmd)
+	// Not waited for: the IDE runs for as long as the user works in it, so Open
+	// returns at once and a later failure only goes to the log. At info, not warn:
+	// closing the IDE may end the command with a non-zero status too.
+	err := procutil.StartAndReapThen(cmd, func(err error) {
+		if err != nil {
+			slog.Info("the enclave IDE command exited with an error", "ide", ide, "container", container,
+				"error", err, "stderr", strings.TrimSpace(stderr.String()))
+		}
+	})
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", binaryName, ide, err)
+	}
+	return nil
+}
+
+// tailWriter keeps the last limit bytes written to it.
+type tailWriter struct {
+	mu    sync.Mutex
+	limit int
+	buf   []byte
+}
+
+func (w *tailWriter) Write(data []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf = append(w.buf, data...)
+	if len(w.buf) > w.limit {
+		w.buf = w.buf[len(w.buf)-w.limit:]
+	}
+	return len(data), nil
+}
+
+func (w *tailWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return string(w.buf)
 }
 
 // ownProcessGroup starts cmd as the leader of a new process group, for

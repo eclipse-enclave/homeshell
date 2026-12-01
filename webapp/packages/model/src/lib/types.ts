@@ -142,6 +142,8 @@ export interface SessionCapabilities {
   takeOverWarning?: string;
   /** What the row says about where the session runs, e.g. why it is not live. */
   note?: string;
+  /** Where opening the session takes the user: `ide` for a host IDE attached to it; a terminal when absent. */
+  opensIn?: 'ide';
 }
 
 /** A session's capabilities with the defaults filled in: live, no take-over, no warning. */
