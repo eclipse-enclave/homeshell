@@ -228,11 +228,36 @@ button.info:focus-visible {
   border-radius: 0 6px 6px 0;
 }
 
+.details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0;
+  font-size: 0.75rem;
+}
+
+.detail {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.detail dd {
+  margin: 0;
+  min-width: 0;
+}
+
 /* Names the well for what it is, once there is room to say it. The teaser has no
    room and relies on the surface alone; here the label removes the last of the
    ambiguity for the reader who opened the row to read the text in full. */
 .outputLabel {
   margin: 0 0 -0.25rem;
+}
+
+/* The row's small caps labels, one rule so they stay alike. */
+.outputLabel,
+.detail dt {
   font-size: 0.68rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;

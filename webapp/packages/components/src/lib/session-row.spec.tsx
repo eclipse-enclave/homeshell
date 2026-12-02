@@ -177,6 +177,43 @@ describe('SessionRow', () => {
     expect(onOpen).toHaveBeenCalled();
   });
 
+  it('lists the details the daemon gives, each with a copy button', () => {
+    const container = 'enclave-codex-0123456789ab';
+    renderRow({
+      session: {
+        ...session('running'),
+        details: [{ label: 'Container', value: container }],
+      },
+    });
+    expect(screen.queryByText(container)).toBeNull();
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Toggle session details' })[0],
+    );
+    const details = screen.getByRole('term').closest('dl') as HTMLElement;
+    expect(within(details).getByRole('term').textContent).toBe('Container');
+    expect(within(details).getByText(container)).toBeTruthy();
+    expect(
+      within(details).getByRole('button', { name: 'Copy container' }),
+    ).toBeTruthy();
+  });
+
+  // The daemon says where Open goes; the row only words it.
+  it.each([
+    [undefined, 'Open a terminal attached to this session'],
+    ['ide' as const, 'Open this session in its IDE'],
+  ])('says where Open goes when it opens in %s', (opensIn, tooltip) => {
+    renderRow({
+      session: {
+        ...session('running'),
+        capabilities: { live: true, takeOver: false, opensIn },
+      },
+      onOpen: vi.fn(),
+    });
+    expect(
+      screen.getByRole('button', { name: 'Open' }).getAttribute('title'),
+    ).toBe(`${tooltip} (Alt+O)`);
+  });
+
   it('renders the last preview line inline', () => {
     renderRow({
       session: { ...session('running'), preview: 'building\n$ done' },

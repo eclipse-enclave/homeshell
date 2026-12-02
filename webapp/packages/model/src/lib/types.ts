@@ -142,6 +142,8 @@ export interface SessionCapabilities {
   takeOverWarning?: string;
   /** What the row says about where the session runs, e.g. why it is not live. */
   note?: string;
+  /** Where opening the session takes the user: `ide` for a host IDE attached to it; a terminal when absent. */
+  opensIn?: 'ide';
 }
 
 /** A session's capabilities with the defaults filled in: live, no take-over, no warning. */
@@ -149,6 +151,12 @@ export function sessionCapabilities(
   session: Pick<Session, 'capabilities'>,
 ): SessionCapabilities {
   return { live: true, takeOver: false, ...session.capabilities };
+}
+
+/** One labelled value of a session, e.g. `{label: 'Container', value: 'enclave-…'}`. */
+export interface SessionDetail {
+  label: string;
+  value: string;
 }
 
 /** A single agent conversation running inside a workstream. */
@@ -190,6 +198,11 @@ export interface Session {
   restartable?: boolean;
   /** What HomeShell can do with the session; see {@link SessionCapabilities}. */
   capabilities?: SessionCapabilities;
+  /**
+   * Labelled values shown in the session's details, each with a button to copy
+   * the value, such as an Enclave session's container name.
+   */
+  details?: SessionDetail[];
   /**
    * The provider settings whose value differs from what the session would start
    * with now, in the provider's own names: its config changed since the session

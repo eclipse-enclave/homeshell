@@ -285,9 +285,13 @@ type Session struct {
 	OutdatedSettings []string `json:"outdatedSettings,omitempty"`
 	// Capabilities are what a client may do with this session beyond its
 	// provider's capabilities. Nil means the session is live (HomeShell sees and
-	// types into it), offers no take-over and needs no stop warning. Derived by
-	// the provider; never persisted.
+	// types into it), offers no take-over, needs no stop warning and opens in a
+	// terminal. Derived by the provider; never persisted.
 	Capabilities *SessionCapabilities `json:"capabilities,omitempty"`
+	// Details are labelled values a client shows in the session's details,
+	// each with a button to copy the value, such as an Enclave session's
+	// container name. Derived by the provider; never persisted.
+	Details []SessionDetail `json:"details,omitempty"`
 	// Replaces is the ID of the session this one goes on from under a new ID; the
 	// store carries the old session's title and launch config over to it when it
 	// is first listed. Set by the provider and kept; never serialized.
@@ -295,8 +299,8 @@ type Session struct {
 }
 
 // SessionCapabilities are what a client may do with one session beyond its
-// provider's capabilities. A session without them is live, offers no take-over
-// and needs no stop warning.
+// provider's capabilities. A session without them is live, offers no take-over,
+// needs no stop warning and opens in a terminal.
 type SessionCapabilities struct {
 	// Live is whether HomeShell sees the session's screen and can type into it.
 	Live bool `json:"live"`
@@ -310,6 +314,16 @@ type SessionCapabilities struct {
 	// Note is what the session's row says about where it runs, such as why
 	// HomeShell neither shows nor types into it.
 	Note string `json:"note,omitempty"`
+	// OpensIn is where opening the session takes the user: "ide" for a host
+	// IDE attached to its container; empty for a terminal.
+	OpensIn string `json:"opensIn,omitempty"`
+}
+
+// SessionDetail is one labelled value of a session, such as "Container" and
+// the container's name; a client shows it as given, with a copy button.
+type SessionDetail struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
 }
 
 // LaunchConfig is what a session was last (re)started with: its provider, the

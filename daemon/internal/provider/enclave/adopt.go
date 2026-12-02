@@ -15,12 +15,9 @@ import (
 // record of a foreground one, which runs in the user's terminal and cannot be attached to. A foreground session
 // that leaves the listing has ended.
 
-// ideTools are the tool profiles of IDE containers, which are not agent sessions.
-var ideTools = []string{"theia", "theia-next"}
-
-// agentTools are the tool profiles whose containers are agent sessions: those `enclave tools` lists, but the IDE
-// profiles. An Enclave listing none has the one profile every installation has, as for SessionSchema.
-func (p *Provider) agentTools(ctx context.Context) ([]string, error) {
+// sessionTools are the tool profiles whose containers are sessions: those `enclave tools` lists, agents and IDEs
+// (ide.go) alike. An Enclave listing none has the one profile every installation has, as for SessionSchema.
+func (p *Provider) sessionTools(ctx context.Context) ([]string, error) {
 	tools, err := p.cli.Tools(ctx)
 	if err != nil {
 		return nil, err
@@ -28,11 +25,9 @@ func (p *Provider) agentTools(ctx context.Context) ([]string, error) {
 	if len(tools) == 0 {
 		tools = []Tool{{Name: defaultTool}}
 	}
-	var names []string
+	names := make([]string, 0, len(tools))
 	for _, tool := range tools {
-		if !slices.Contains(ideTools, tool.Name) {
-			names = append(names, tool.Name)
-		}
+		names = append(names, tool.Name)
 	}
 	return names, nil
 }
@@ -62,10 +57,10 @@ func (p *Provider) adoptListed(ctx context.Context, listed inventory) bool {
 }
 
 // adoptRunning adopts each listed container that is due, once however many projects list it, reporting whether it
-// tried any and whether any was adopted. The agent tool profiles, which tell an agent's container from others, are
+// tried any and whether any was adopted. The session tool profiles, which tell a session's container from others, are
 // listed once a running unrecorded container needs them; without them no such container is adopted.
 func (p *Provider) adoptRunning(ctx context.Context, listed inventory) (attempted, adopted bool) {
-	var agentTools []string
+	var toolNames []string
 	var toolsErr error
 	toolsListed := false
 	seen := map[string]bool{}
@@ -79,16 +74,16 @@ func (p *Provider) adoptRunning(ctx context.Context, listed inventory) (attempte
 			record, recorded := p.bridgeRecordFor(container.Name)
 			if !recorded && !toolsListed && mayBeCLISession(container) {
 				toolsListed = true
-				if agentTools, toolsErr = p.agentTools(ctx); toolsErr != nil {
+				if toolNames, toolsErr = p.sessionTools(ctx); toolsErr != nil {
 					slog.Debug("not adopting enclave sessions started with the CLI: cannot list the tool profiles",
 						"error", toolsErr)
 				}
 			}
-			if !adoptionDue(container, record, recorded, agentTools) {
+			if !adoptionDue(container, record, recorded, toolNames) {
 				continue
 			}
 			attempted = true
-			done, err := p.adoptContainer(ctx, container, listed, agentTools)
+			done, err := p.adoptContainer(ctx, container, listed, toolNames)
 			if err != nil {
 				slog.Warn("adopting an enclave session started with the CLI failed; trying again on the next check",
 					"container", container.Name, "error", err)
@@ -100,13 +95,13 @@ func (p *Provider) adoptRunning(ctx context.Context, listed inventory) (attempte
 }
 
 // adoptionDue reports whether a running listed container is to be adopted: a recorded session that ended and runs
-// again, as a user does under the same name, or, without a record, a container of one of agentTools that may be a
-// CLI session.
-func adoptionDue(container Container, record bridgeRecord, recorded bool, agentTools []string) bool {
+// again, as a user does under the same name, or, without a record, a container of one of the session tool profiles
+// toolNames that may be a CLI session.
+func adoptionDue(container Container, record bridgeRecord, recorded bool, toolNames []string) bool {
 	if recorded {
 		return container.Status == "running" && record.State.Terminal()
 	}
-	return mayBeCLISession(container) && slices.Contains(agentTools, container.Tool)
+	return mayBeCLISession(container) && slices.Contains(toolNames, container.Tool)
 }
 
 // mayBeCLISession reports whether a container without a record may be a CLI session, before its tool profile is
@@ -120,14 +115,14 @@ func mayBeCLISession(container Container) bool {
 // listing may predate the change. A container whose bridge cannot attach is the user's and keeps running,
 // unrecorded, for the next check to try again. Its agent was running before the attach, so attachedAt stays unset:
 // an exit right after is an end.
-func (p *Provider) adoptContainer(ctx context.Context, container Container, listed inventory, agentTools []string) (bool, error) {
+func (p *Provider) adoptContainer(ctx context.Context, container Container, listed inventory, toolNames []string) (bool, error) {
 	bridges := p.bridges
 	adopted := false
 	err := bridges.withLifecycle(container.Name, func(guard *bridgeGuard) error {
 		bridges.mu.Lock()
 		previous, recorded := bridges.records[container.Name]
 		_, restarting := bridges.restarting[container.Name]
-		if restarting || bridges.changedSince(listed, container.Name) || !adoptionDue(container, previous, recorded, agentTools) {
+		if restarting || bridges.changedSince(listed, container.Name) || !adoptionDue(container, previous, recorded, toolNames) {
 			bridges.mu.Unlock()
 			return nil
 		}

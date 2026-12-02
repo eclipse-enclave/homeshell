@@ -178,7 +178,10 @@ async function main() {
         JSON.stringify({
           schemaVersion: '1',
           kind: 'tool',
-          extensions: [{ name: 'codex', displayName: 'Codex', enabled: true }],
+          extensions: [
+            { name: 'codex', displayName: 'Codex', enabled: true },
+            { name: 'theia-next', displayName: 'Theia IDE (Next)', enabled: true },
+          ],
         }),
       );
       break;
@@ -220,6 +223,11 @@ async function main() {
       break;
     case 'attach':
       await attachSession(args[1]);
+      break;
+    case 'theia':
+    case 'theia-next':
+      // Opens the host IDE on a container; the call log records it.
+      if (!readContainer(args[1])) throw new Error('session missing');
       break;
     default:
       throw new Error(`unsupported operation: ${args[0]}`);

@@ -369,10 +369,14 @@ func (p *Provider) projectPath(projectID string) (string, bool) {
 	return "", false
 }
 
-// Open launches a terminal window attached to the container.
+// Open launches a terminal window attached to the container, or for an IDE
+// profile's session the host IDE on it (ide.go).
 func (p *Provider) Open(ctx context.Context, ref provider.SessionRef, mode string) (provider.OpenResult, error) {
 	if mode != "terminal" {
 		return provider.OpenResult{}, fmt.Errorf("unsupported open mode %q", mode)
+	}
+	if record, ok := p.bridgeRecordFor(ref.SessionID); ok && isIDETool(record.Container.Tool) {
+		return p.openIDE(ctx, ref, record)
 	}
 	record, err := p.liveBridgeRecord(ref.SessionID)
 	if errors.Is(err, provider.ErrCapabilityUnsupported) && record.takeOver() {
@@ -530,6 +534,9 @@ func (p *Provider) Prompt(ctx context.Context, ref provider.SessionRef, text str
 	if err != nil {
 		return err
 	}
+	if err := refuseIDEInput(record); err != nil {
+		return err
+	}
 	return p.bridges.runtime.SendInput(ctx, record.target(), text)
 }
 
@@ -538,6 +545,9 @@ func (p *Provider) Prompt(ctx context.Context, ref provider.SessionRef, text str
 func (p *Provider) SendKey(ctx context.Context, ref provider.SessionRef, key string) error {
 	record, err := p.liveBridgeRecord(ref.SessionID)
 	if err != nil {
+		return err
+	}
+	if err := refuseIDEInput(record); err != nil {
 		return err
 	}
 	return p.bridges.runtime.SendKey(ctx, record.target(), key)

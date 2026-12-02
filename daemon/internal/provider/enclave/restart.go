@@ -55,6 +55,8 @@ func (p *Provider) PrepareRestart(ctx context.Context, req provider.RestartSessi
 			Title: fmt.Sprintf("%s session", tool),
 			Agent: tool,
 			State: domain.SessionStarting,
+			// The container the restart brings up, so `docker logs` works while it comes up.
+			Details: []domain.SessionDetail{{Label: "Container", Value: target}},
 		},
 	}
 	return func(ctx context.Context) error { return p.restart(ctx, restarting, opts) }, nil

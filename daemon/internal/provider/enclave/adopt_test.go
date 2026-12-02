@@ -68,9 +68,12 @@ func TestInventoryAdopts(t *testing.T) {
 	}{
 		{"background", func(dir string) Container { return cliSession(dir, true) }, nil, true, true},
 		{"foreground", func(dir string) Container { return cliSession(dir, false) }, nil, true, false},
-		{"IDE profile", func(dir string) Container {
+		{"IDE profile in the background", func(dir string) Container {
 			return Container{Name: "enclave-theia-0123456789ab", Tool: "theia", Directory: dir, Status: "running", Background: true}
-		}, nil, false, false},
+		}, nil, true, true},
+		{"IDE profile in the foreground", func(dir string) Container {
+			return Container{Name: "enclave-theia-next-0123456789ab", Tool: "theia-next", Directory: dir, Status: "running"}
+		}, nil, true, false},
 		{"profile that is not an agent's", func(dir string) Container {
 			return Container{Name: "enclave-devbox-0123456789ab", Tool: "devbox", Directory: dir, Status: "running", Background: true}
 		}, nil, false, false},
@@ -575,22 +578,39 @@ func TestReadoptionRefusesWhileTheRecordedBridgeAnswers(t *testing.T) {
 	}
 }
 
-func TestForegroundSessionCapabilities(t *testing.T) {
-	want := &foregroundCapabilities
+// Every session names its container, for the user to find it with docker or enclave.
+func TestSessionNamesItsContainer(t *testing.T) {
+	p, cli, _, project := bridgeProvider(t)
+	listed(cli, project, cliSession(project.Path, true))
+	p.checkInventory(context.Background())
+	want := []domain.SessionDetail{{Label: "Container", Value: cliSessionName}}
+	if got := rows(t, p, project)[cliSessionName].Details; !reflect.DeepEqual(got, want) {
+		t.Errorf("details = %+v, want %+v", got, want)
+	}
+}
+
+func TestSessionCapabilities(t *testing.T) {
 	tests := []struct {
 		name   string
+		tool   string
 		record bridgeRecord
 		want   *domain.SessionCapabilities
 	}{
-		{"live foreground", bridgeRecord{Foreground: true}, want},
-		{"stopped foreground", bridgeRecord{Foreground: true, State: domain.SessionStopped}, nil},
-		{"done foreground", bridgeRecord{Foreground: true, State: domain.SessionDone}, nil},
-		{"own session", bridgeRecord{}, nil},
+		{"live foreground", "codex", bridgeRecord{Foreground: true}, &foregroundCapabilities},
+		{"stopped foreground", "codex", bridgeRecord{Foreground: true, State: domain.SessionStopped}, nil},
+		{"done foreground", "codex", bridgeRecord{Foreground: true, State: domain.SessionDone}, nil},
+		{"own session", "codex", bridgeRecord{}, nil},
+		{"own IDE session", "theia-next", bridgeRecord{}, &ideCapabilities},
+		{"stopped IDE session", "theia", bridgeRecord{State: domain.SessionStopped}, &ideCapabilities},
+		{"live foreground IDE session", "theia", bridgeRecord{Foreground: true}, &foregroundIDECapabilities},
+		{"done foreground IDE session", "theia", bridgeRecord{Foreground: true, State: domain.SessionDone},
+			&ideCapabilities},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			p, _, _, _ := bridgeProvider(t)
 			test.record.Container = cliSession("/proj", false)
+			test.record.Container.Tool = test.tool
 			if got := p.bridgeSession(test.record).Capabilities; !reflect.DeepEqual(got, test.want) {
 				t.Errorf("capabilities = %+v, want %+v", got, test.want)
 			}
@@ -623,6 +643,37 @@ func TestForegroundSessionOpensAShell(t *testing.T) {
 	}
 }
 
+// A Theia session started with `enclave --tool theia-next` in a terminal is shown, and opens in its IDE rather than
+// in a shell in its container.
+func TestForegroundIDESessionOpensTheIDE(t *testing.T) {
+	p, cli, _, project := bridgeProvider(t)
+	container := Container{Name: "enclave-theia-next-0123456789ab", Tool: "theia-next", Directory: project.Path,
+		Status: "running"}
+	listed(cli, project, container)
+	p.checkInventory(context.Background())
+	row, shown := rows(t, p, project)[container.Name]
+	if !shown {
+		t.Fatal("the IDE session is not shown")
+	}
+	if row.Capabilities == nil || row.Capabilities.OpensIn != opensInIDE {
+		t.Errorf("capabilities = %+v, want it to open in the IDE", row.Capabilities)
+	}
+	launcher := &fakeLauncher{}
+	p.term = launcher
+	ref := provider.SessionRef{ProjectID: project.ID, SessionID: container.Name}
+	result, err := p.Open(context.Background(), ref, "terminal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ideCall{{dir: project.Path, ide: "theia-next", container: container.Name}}
+	if result.Mode != "ide" || !reflect.DeepEqual(cli.ideCalls, want) {
+		t.Errorf("open = %s with IDE calls %+v, want ide with %+v", result.Mode, cli.ideCalls, want)
+	}
+	if len(launcher.launched) != 0 {
+		t.Errorf("launched %q, want no terminal", launcher.launched)
+	}
+}
+
 func TestForegroundSessionOpensNoShellWhileItRestarts(t *testing.T) {
 	p, _, _, _, ref := adoptedForeground(t)
 	launcher := &fakeLauncher{}
@@ -652,6 +703,30 @@ func TestForegroundSessionRefusesInput(t *testing.T) {
 	}
 	if len(bridge.starts) != 0 {
 		t.Errorf("attached %d times", len(bridge.starts))
+	}
+}
+
+// A Theia session started in the background has a bridge, but takes no text: its container runs no agent.
+func TestIDESessionRefusesInput(t *testing.T) {
+	p, cli, bridge, project := bridgeProvider(t)
+	container := Container{Name: "enclave-theia-next-0123456789ab-ide", Tool: "theia-next", Directory: project.Path,
+		Status: "running", SessionName: "ide", Background: true}
+	listed(cli, project, container)
+	p.checkInventory(context.Background())
+	if len(bridge.starts) != 1 {
+		t.Fatalf("attached %d times, want once", len(bridge.starts))
+	}
+	ref := provider.SessionRef{ProjectID: project.ID, SessionID: container.Name}
+	for name, err := range map[string]error{
+		"prompt":   p.Prompt(context.Background(), ref, "hello"),
+		"send key": p.SendKey(context.Background(), ref, "Enter"),
+	} {
+		if !errors.Is(err, provider.ErrCapabilityUnsupported) {
+			t.Errorf("%s: error = %v, want ErrCapabilityUnsupported", name, err)
+		}
+	}
+	if bridge.input != "" || bridge.key != "" {
+		t.Errorf("sent input %q and key %q, want neither", bridge.input, bridge.key)
 	}
 }
 
