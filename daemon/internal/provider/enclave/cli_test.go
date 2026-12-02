@@ -385,7 +385,7 @@ func writeStubEnclave(t *testing.T, script string) *realCLI {
 // is where Enclave looks the container up.
 func TestOpenIDERunsTheIDECommandInTheDirectory(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "record")
-	cli := writeStubEnclave(t, `echo "$PWD $*" > '`+record+`'`+"\n")
+	cli := writeStubEnclave(t, `echo "$(pwd -P) $*" > '`+record+`'`+"\n")
 	dir := t.TempDir()
 	if err := cli.OpenIDE(context.Background(), dir, "theia-next", "enclave-theia-next-abc-hs-1"); err != nil {
 		t.Fatalf("OpenIDE: %v", err)
