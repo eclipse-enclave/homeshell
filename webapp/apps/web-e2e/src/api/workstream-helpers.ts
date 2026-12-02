@@ -228,6 +228,7 @@ export interface ListedSession {
     takeOverWarning?: string;
     note?: string;
     opensIn?: 'ide';
+    attachImage?: boolean;
   };
   /** Labelled values for the session's details, e.g. an Enclave session's container name. */
   details?: { label: string; value: string }[];
