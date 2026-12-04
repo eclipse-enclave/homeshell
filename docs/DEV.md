@@ -12,6 +12,7 @@ Every entry point is a Makefile target. `make help` lists them.
 | Go | pinned per module; Go 1.21+ fetches it | `go.mod` in `daemon` and `desktop` |
 | Node.js | 24+ | `engines` in `webapp/package.json` |
 | pnpm | 11+ | `engines` and `packageManager` in `webapp/package.json` |
+| jq | any; `make test` and the release scripts use it | `make check-tools` |
 | WebKitGTK dev files | 4.1 (Linux, desktop shell only) | `make check-webview` |
 | debhelper, rpm | packaging only | `debian/control`, `packaging/rpm/homeshell.spec` |
 | rsvg-convert (librsvg) | `make icon` only | [App icon](#app-icon) |
@@ -152,12 +153,13 @@ What to test and at which level is in [AGENTS.md](../AGENTS.md#testing-requireme
 
 1. `test-docs-lint`: the docs lint's own tests (`scripts/docs-lint/lint.test.sh`).
 2. `test-release-scripts`: `scripts/release.test.sh`.
-3. `test-icon`: the favicon script's tests (`packaging/favicon.test.sh`).
-4. `check-dev-targets`: see [Dev-target gate](#dev-target-gate).
-5. `go test -tags=dev ./...` in `daemon`. The bridge integration test (`sbridge/bridgecli`) runs
+3. `test-e2e-summary`: `scripts/e2e-summary.test.sh`, for the CI summary of e2e results.
+4. `test-icon`: the favicon script's tests (`packaging/favicon.test.sh`).
+5. `check-dev-targets`: see [Dev-target gate](#dev-target-gate).
+6. `go test -tags=dev ./...` in `daemon`. The bridge integration test (`sbridge/bridgecli`) runs
    the real `bridge serve`, with the test binary itself as the bridge.
-6. `go test ./internal/...` in `desktop`, which needs no webview.
-7. `pnpm nx run-many -t test` in `webapp`: vitest for every project.
+7. `go test ./internal/...` in `desktop`, which needs no webview.
+8. `pnpm nx run-many -t test` in `webapp`: vitest for every project.
 
 Single tests:
 
@@ -352,16 +354,20 @@ pull request cancels its running checks.
 
 | Job | Runs |
 |---|---|
-| Docs lint and release scripts | `docs-lint` and its tests, `release.test.sh`, `favicon.test.sh`, `check-icon` |
+| Docs lint and release scripts | `docs-lint`; tests of it, `release.sh`, `e2e-summary.sh`, `favicon.sh`; `check-icon` |
 | Daemon | `go mod tidy` check, `go vet`, `go test -tags=dev`, cross-compile |
 | Desktop shell | `go mod tidy` check, vet and test `./internal/...`, `make build-desktop` |
 | Webapp | `nx run-many -t lint typecheck test`, production build |
 | Binary build & e2e | `make build`, `make test-e2e`; lists failed and flaky tests, uploads Playwright output |
+| macOS | `go test -tags=dev` in `daemon`, `make build`, e2e `api` and `ui-mac`; lists and uploads as above |
 
 - CI calls the steps directly rather than `make test` or `make lint`. A step added to one of
   those targets must be added to `ci.yml` too.
-- The daemon job cross-compiles for macOS. Why: every CI job runs on Ubuntu while releases also
-  build on macOS, so a Linux-only syscall would break only in the release build.
+- The daemon job cross-compiles for macOS. Why: releases also build on macOS, and this catches a
+  Linux-only syscall in seconds.
+- The `macos` job runs on `macos-15`. Why: tests that passed on Linux have failed on macOS,
+  where developers run them too. It leaves `ui` to Linux and runs `ui-mac`, the keyboard specs
+  as on a Mac, which Linux leaves to it.
 - `release-assets-smoke.yml` builds every release artifact for a pull request that touches
   packaging (`Makefile`, `debian/`, `packaging/`, the asset workflow, `go.mod`) or the desktop
   app's cgo code (`desktop/cmd/`). It publishes nothing. Why `desktop/cmd/`: the CI desktop job

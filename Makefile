@@ -26,7 +26,7 @@ WEB_DIST  := webapp/apps/web/dist
 FAVICON   := webapp/apps/web/public/favicon.svg
 EMBED_DIR := daemon/internal/webui/dist
 
-.PHONY: all help setup check-tools build build-webapp embed build-daemon build-desktop check-webview check-desktop-linkage archive deb deb-quick rpm dmg icon check-icon test-icon run run-local run-desktop run-desktop-local dev dev-local dev-demo dev-daemon dev-update dev-update-build dev-update-server dev-update-daemon dev-webapp test test-docs-lint test-release-scripts test-e2e check-dev-targets print-dev-token lint docs-lint fmt clean
+.PHONY: all help setup check-tools build build-webapp embed build-daemon build-desktop check-webview check-desktop-linkage archive deb deb-quick rpm dmg icon check-icon test-icon run run-local run-desktop run-desktop-local dev dev-local dev-demo dev-daemon dev-update dev-update-build dev-update-server dev-update-daemon dev-webapp test test-docs-lint test-release-scripts test-e2e-summary test-e2e check-dev-targets print-dev-token lint docs-lint fmt clean
 
 all: build
 
@@ -36,6 +36,7 @@ check-tools:
 	command -v $(GO) >/dev/null || missing="$$missing  $(GO) — install Go 1.24+\n"; \
 	command -v $(NODE) >/dev/null || missing="$$missing  $(NODE) — install Node.js 24+\n"; \
 	command -v $(PNPM) >/dev/null || missing="$$missing  $(PNPM) — install pnpm 11+\n"; \
+	command -v jq >/dev/null || missing="$$missing  jq — install jq\n"; \
 	if [ -n "$$missing" ]; then \
 		printf 'Missing required tools:\n%b' "$$missing"; \
 		printf 'See the Prerequisites section in README.md for instructions.\n'; \
@@ -342,7 +343,7 @@ dev-webapp:
 	cd webapp/apps/web && $(PNPM) exec vite dev
 
 ## test         run daemon and webapp unit tests (+ docs-lint, release-script and dev-target gates)
-test: test-docs-lint test-release-scripts test-icon check-dev-targets
+test: test-docs-lint test-release-scripts test-e2e-summary test-icon check-dev-targets
 	cd daemon && $(GO) test -tags=dev ./...
 	cd $(DESKTOP_DIR) && $(GO) test ./internal/...
 	cd webapp && $(PNPM) nx run-many -t test
@@ -395,6 +396,10 @@ test-docs-lint:
 ## test-release-scripts  test the release scripts against throwaway repos (scripts/release.test.sh)
 test-release-scripts:
 	bash scripts/release.test.sh
+
+## test-e2e-summary  test the CI summary of e2e results (scripts/e2e-summary.test.sh)
+test-e2e-summary:
+	bash scripts/e2e-summary.test.sh
 
 ## test-e2e     run Playwright e2e tests (daemon API + web UI); starts both servers
 test-e2e:
