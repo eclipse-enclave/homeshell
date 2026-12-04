@@ -83,12 +83,13 @@ test('Right and Left open and close the session details', async ({
 
 // Cmd+Backspace is a Mac's Delete; elsewhere Meta is the system's key, and
 // the row says which keys it answers accordingly.
-test('Meta+Backspace deletes nothing off a Mac', async ({ page, request }) => {
+test('Meta+Backspace deletes nothing off a Mac', async ({
+  page,
+  request,
+  mac,
+}) => {
+  test.skip(mac, 'Cmd+Backspace is the delete key on a Mac');
   const { row } = await liveCard(page, request);
-  test.skip(
-    await page.evaluate(() => /Mac/.test(globalThis.navigator.userAgent)),
-    'Cmd+Backspace is the delete key on a Mac',
-  );
 
   await expect(row).toHaveAttribute(
     'aria-keyshortcuts',
@@ -99,16 +100,40 @@ test('Meta+Backspace deletes nothing off a Mac', async ({ page, request }) => {
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
+test('Cmd+Backspace asks to delete the focused row on a Mac', async ({
+  page,
+  request,
+  mac,
+}) => {
+  test.skip(!mac, "Meta is the system's key off a Mac");
+  const { row } = await liveCard(page, request);
+  const dialog = page.getByRole('dialog', { name: 'Delete "Claude Code"?' });
+
+  await expect(row).toHaveAttribute(
+    'aria-keyshortcuts',
+    'ArrowRight ArrowLeft Enter F2 Delete Meta+Backspace Shift+F10',
+  );
+  await row.focus();
+  await page.keyboard.press('Meta+Backspace');
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(row).toBeFocused();
+});
+
 // Told once, on entering the list, rather than on every arrow press.
 test('the list describes its keys, and its items do not', async ({
   page,
   request,
+  mac,
 }) => {
   const { card, row } = await liveCard(page, request);
 
   const list = page.getByRole('group', { name: 'Workstreams' });
   await expect(list).toHaveAccessibleDescription(
-    /Delete: Delete the focused workstream or session\./,
+    mac
+      ? /\. Delete or Meta\+Backspace: Delete the focused workstream or session\./
+      : /\. Delete: Delete the focused workstream or session\./,
   );
   await expect(card).toHaveAccessibleDescription('');
   await expect(row).toHaveAccessibleDescription('');

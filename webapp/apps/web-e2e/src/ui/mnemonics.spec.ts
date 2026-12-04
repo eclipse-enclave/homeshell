@@ -215,14 +215,15 @@ test('Alt+D on a selected session asks first, and Alt+C cancels', async ({
   await expect(card.getByRole('listitem')).toHaveCount(1);
 });
 
-test('the tooltips name the keys', async ({ page, request }) => {
+test('the tooltips name the keys', async ({ page, request, mac }) => {
+  const alt = mac ? '⌥' : 'Alt\\+';
   const { card, row, workstreamName } = await liveCard(page, request);
   await expect(
     card.getByRole('button', { name: `Delete workstream ${workstreamName}` }),
-  ).toHaveAttribute('title', /\(Delete, (Alt\+|⌥)D\)$/);
+  ).toHaveAttribute('title', new RegExp(`\\(Delete, ${alt}D\\)$`));
   await expect(
     card.getByRole('button', { name: 'New session' }),
-  ).toHaveAttribute('title', /\((Alt\+|⌥)N\)$/);
+  ).toHaveAttribute('title', new RegExp(`\\(${alt}N\\)$`));
   await expect(row.getByTestId('session-title')).toHaveAttribute(
     'title',
     'Claude Code\n\nDouble-click to rename (or press F2)',
@@ -282,7 +283,9 @@ test('Alt does nothing in a text field outside a dialog', async ({
 // Browse is only looked at: pressing it would open the desktop's folder chooser.
 test('the Add project form marks its letters from its path box, and Alt+C cancels', async ({
   page,
+  mac,
 }) => {
+  test.skip(mac, 'Option types a character in a text box on a Mac');
   await loadApp(page);
   await page.getByRole('button', { name: 'Add project' }).click();
   const form = page.getByRole('form', { name: 'Add project' });
@@ -298,6 +301,27 @@ test('the Add project form marks its letters from its path box, and Alt+C cancel
 
   await page.keyboard.press('Alt+c');
   await expect(form).toHaveCount(0);
+});
+
+test("on a Mac, Option marks the Add project form's letters only outside its path box", async ({
+  page,
+  mac,
+}) => {
+  test.skip(!mac, 'Alt marks the letters from a text box off a Mac');
+  await loadApp(page);
+  await page.getByRole('button', { name: 'Add project' }).click();
+  const form = page.getByRole('form', { name: 'Add project' });
+  const cancel = form.getByRole('button', { name: 'Cancel', exact: true });
+
+  await form.getByPlaceholder('/path/to/project').focus();
+  await page.keyboard.down('Alt');
+  await expect(cancel).not.toHaveAttribute(SHOWN);
+  await page.keyboard.up('Alt');
+
+  await cancel.focus();
+  await page.keyboard.down('Alt');
+  await expect(cancel).toHaveAttribute(SHOWN, '');
+  await page.keyboard.up('Alt');
 });
 
 test('the New session form marks its letters, and Alt+C cancels', async ({

@@ -44,7 +44,19 @@ async function removeProjectsAt(
   }
 }
 
-export const test = base.extend<{ throwawayProjects: void }>({
+export const test = base.extend<{
+  throwawayProjects: void;
+  /** Whether the project's browser reports macOS, as `isMac` in the app reads it. */
+  mac: boolean;
+  /** The app's Ctrl/Cmd key for that platform, to press as `${mod}+K`. */
+  mod: 'Control' | 'Meta';
+}>({
+  mac: async ({ userAgent }, use) => {
+    await use(/Mac|iPhone|iPad/.test(userAgent ?? ''));
+  },
+  mod: async ({ mac }, use) => {
+    await use(mac ? 'Meta' : 'Control');
+  },
   // goto and reload load the page again when a host network change broke the
   // load, or once when it timed out (src/page-load-retry.ts); each retry is a
   // test annotation.

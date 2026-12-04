@@ -158,12 +158,19 @@ test('the folder picker is walked by keyboard and gives focus back to Browse', a
 
 test('the folder picker names the keys that open, go up and select', async ({
   page,
+  mac,
 }) => {
   const { picker } = await openPicker(page);
 
-  await expect(picker.getByText(/^Enter open$/)).toBeVisible();
-  await expect(picker.getByText(/^(Backspace|⌫) up$/)).toBeVisible();
-  await expect(picker.getByText(/^(Ctrl\+Enter|⌘Enter) select$/)).toBeVisible();
+  await expect(picker.getByText('Enter open', { exact: true })).toBeVisible();
+  await expect(
+    picker.getByText(mac ? '⌫ up' : 'Backspace up', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    picker.getByText(mac ? '⌘Enter select' : 'Ctrl+Enter select', {
+      exact: true,
+    }),
+  ).toBeVisible();
 });
 
 test("the folder picker's focused entry wears the app's focus ring", async ({
@@ -209,6 +216,7 @@ test("the folder picker's focused entry stands out when opened by mouse", async 
 
 test('Backspace goes up and Ctrl/Cmd+Enter selects the folder shown', async ({
   page,
+  mod,
 }) => {
   const { picker, entry } = await openPicker(page);
 
@@ -220,7 +228,7 @@ test('Backspace goes up and Ctrl/Cmd+Enter selects the folder shown', async ({
 
   await page.keyboard.press('Enter');
   await expect(entry('app')).toBeFocused();
-  await page.keyboard.press('ControlOrMeta+Enter');
+  await page.keyboard.press(`${mod}+Enter`);
   await expect(picker).toHaveCount(0);
   await expect(page.getByPlaceholder('/path/to/project')).toHaveValue(
     '/e2e/projects',
