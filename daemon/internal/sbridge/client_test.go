@@ -297,3 +297,38 @@ func TestStopOnADeadBridgeIsDone(t *testing.T) {
 		t.Fatalf("Stop = %v, want nil for a bridge that is not serving", err)
 	}
 }
+
+// A bridge whose agent has just exited is on its way out: it closes a stop
+// request unanswered, whether or not it got to read it.
+func TestStopOnABridgeThatHangsUpUnansweredIsDone(t *testing.T) {
+	tests := []struct {
+		name string
+		read bool // the bridge reads the request before it hangs up
+	}{
+		{"after reading the request", true},
+		{"without reading the request", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sock := filepath.Join(sbridgetest.TempDir(t), "bridge.sock")
+			sbridgetest.Listen(t, sock, func(conn net.Conn) {
+				if tt.read {
+					if _, err := proto.ReadHandshake(conn); err != nil {
+						t.Errorf("request line: %v", err)
+					}
+				}
+			})
+			if err := Stop(context.Background(), sock); err != nil {
+				t.Fatalf("Stop = %v, want nil for a bridge that is exiting", err)
+			}
+		})
+	}
+}
+
+func TestStopSurfacesTheBridgesError(t *testing.T) {
+	sock := filepath.Join(sbridgetest.TempDir(t), "bridge.sock")
+	sbridgetest.Listen(t, sock, func(conn net.Conn) { _, _ = io.WriteString(conn, "err stop failed\n") })
+	if err := Stop(context.Background(), sock); err == nil || !strings.Contains(err.Error(), "stop failed") {
+		t.Fatalf("Stop = %v, want the bridge's error", err)
+	}
+}
