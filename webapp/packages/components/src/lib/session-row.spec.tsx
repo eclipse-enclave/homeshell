@@ -1564,8 +1564,9 @@ describe('SessionRow as a keyboard list item', () => {
     expect(onRemove).toHaveBeenCalledTimes(1);
   });
 
-  // A click on its output focuses the row too, but with no ring to show it.
-  it('ignores its keys when focus came from a click', () => {
+  // A click on its output focuses the row too, and the list marks it as the
+  // selection.
+  it('acts on its keys when a click focused it', () => {
     const onRemove = vi.fn();
     const row = focusedRow({
       session: session('error'),
@@ -1577,8 +1578,24 @@ describe('SessionRow as a keyboard list item', () => {
     row.focus();
     fireEvent.keyDown(row, { key: 'Delete' });
     fireEvent.keyDown(row, { key: 'F2' });
-    expect(onRemove).not.toHaveBeenCalled();
-    expect(screen.queryByLabelText('Session name')).toBeNull();
+    expect(onRemove).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Session name')).toBeTruthy();
+  });
+
+  // Pressing the button that already has focus moves no focus.
+  it('acts on its keys when focused after a click that moved no focus', () => {
+    const onRemove = vi.fn();
+    const row = focusedRow({ session: session('error'), onRemove });
+    const toggle = screen.getByRole('button', {
+      name: 'Toggle session details',
+    });
+    toggle.focus();
+    fireEvent.pointerDown(toggle);
+    fireEvent.pointerUp(toggle);
+    fireEvent.click(toggle);
+    row.focus();
+    fireEvent.keyDown(row, { key: 'Delete' });
+    expect(onRemove).toHaveBeenCalledTimes(1);
   });
 
   it('ignores a plain Backspace', () => {

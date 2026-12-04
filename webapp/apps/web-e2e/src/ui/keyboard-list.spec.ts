@@ -263,20 +263,24 @@ test('Delete on a worktree card asks on Cancel, and Escape backs out', async ({
   await expect(card).toBeFocused();
 });
 
-// A click focuses the card as well, but shows no ring: its keys stay inert
-// until the keyboard moves focus.
-test('Delete does nothing on a card focused by a click', async ({
+// A click focuses the card as well, and marks it as the selection, so its
+// keys act on it.
+test('Delete asks before deleting a card focused by a click', async ({
   page,
   request,
 }) => {
-  const { card, row } = await liveCard(page, request);
+  const { card, workstreamName } = await liveCard(page, request);
 
   await card.getByRole('heading').click();
   await expect(card).toBeFocused();
   await page.keyboard.press('Delete');
-  await page.keyboard.press('ArrowDown');
-  await expect(row).toBeFocused();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const dialog = page.getByRole('dialog', {
+    name: `Delete "${workstreamName}"?`,
+  });
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(card).toBeFocused();
 });
 
 test('Tab from a card walks its own controls and then leaves the list', async ({

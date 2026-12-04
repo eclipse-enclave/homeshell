@@ -41,7 +41,6 @@ import a11y from './a11y.module.css';
 import styles from './session-row.module.css';
 import { StatusDot } from './status-dot';
 import { titleWhenTruncated } from './truncated-title';
-import { useKeyboardFocus } from './use-keyboard-focus';
 import { useNow } from './use-now';
 
 /** Whether a handler's return value is something to wait on. */
@@ -263,7 +262,6 @@ export function SessionRow({
   const rowRef = useRef<HTMLLIElement>(null);
   const lineRef = useRef<HTMLDivElement>(null);
   const setRestoreFocus = useReturnFocus(renaming, () => rowRef.current);
-  const { focusedByKeyboard, focusHandlers } = useKeyboardFocus();
   const controlTabIndex = controlTabIndexFor(tabIndex);
   const outputRef = useRef<HTMLPreElement>(null);
   // Whether the output box is pinned to its newest line. A ref, not state: it is
@@ -745,11 +743,9 @@ export function SessionRow({
   // nobody could see.
   //
   // The other keys act only on the focused row itself: inside it, Enter and the
-  // arrows already belong to the control that has focus. On the row, none acts
-  // unless the keyboard put focus there.
+  // arrows already belong to the control that has focus.
   const handleRowKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const onRow = event.target === event.currentTarget;
-    if (onRow && !focusedByKeyboard()) return;
     if (onRow && actionsMenu.openOn(event, lineRef.current)) return;
     if (isModified(event)) return;
     if (event.key === 'F2') {
@@ -788,7 +784,6 @@ export function SessionRow({
         tabIndex === undefined ? undefined : listItemKeyShortcuts('session')
       }
       onKeyDown={handleRowKeyDown}
-      {...focusHandlers}
     >
       <div
         ref={setLine}

@@ -1564,18 +1564,14 @@ describe('WorkstreamCard as a keyboard list item', () => {
     expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
-  // A click focuses the card too, but with no ring to show it is selected.
-  it('ignores its keys when focus came from a click', () => {
-    const onOpen = vi.fn();
-    const onDelete = vi.fn();
-    const focused = renderNavigable({ onOpen, onDelete });
+  // A click focuses the card too, and the list marks it as the selection.
+  it('acts on its keys when a click focused it', () => {
+    const focused = renderNavigable({ onDelete: vi.fn() });
     focused.blur();
     fireEvent.pointerDown(focused);
     focused.focus();
-    fireEvent.keyDown(focused, { key: 'Enter' });
     fireEvent.keyDown(focused, { key: 'Delete' });
-    expect(onOpen).not.toHaveBeenCalled();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('dialog')).toBeTruthy();
   });
 
   it('renames on F2 and gives focus back to the card on Escape', async () => {

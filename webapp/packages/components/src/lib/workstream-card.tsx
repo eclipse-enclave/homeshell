@@ -38,7 +38,6 @@ import { SessionList } from './session-list';
 import { SessionRow, type SessionRowHandle } from './session-row';
 import { StatusDot } from './status-dot';
 import { titleWhenTruncated } from './truncated-title';
-import { useKeyboardFocus } from './use-keyboard-focus';
 import styles from './workstream-card.module.css';
 
 export interface WorkstreamCardProps {
@@ -212,7 +211,6 @@ export function WorkstreamCard({
   const headerRef = useRef<HTMLElement>(null);
   const rows = useRef(new Map<string, SessionRowHandle>());
   const navigable = tabStopId !== undefined;
-  const { focusedByKeyboard, focusHandlers } = useKeyboardFocus();
   // Back to what had focus when the rename started, else to the card — or,
   // where it cannot take focus, to its first button.
   const setReturnRenameFocus = useReturnFocus(renaming, () =>
@@ -453,10 +451,10 @@ export function WorkstreamCard({
     actions,
   );
 
-  // Only the focused card itself, and only once the keyboard put focus there:
-  // keys pressed inside it belong to the control or session row that has it.
+  // Only the focused card itself: keys pressed inside it belong to the control
+  // or session row that has it.
   const handleCardKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.target !== event.currentTarget || !focusedByKeyboard()) return;
+    if (event.target !== event.currentTarget) return;
     if (actionsMenu.openOn(event, headerRef.current)) return;
     if (isModified(event) || event.repeat) return;
     if (event.key === 'Enter') runAction(event, actions, 'open');
@@ -563,7 +561,6 @@ export function WorkstreamCard({
       onContextMenu={(event) =>
         actionsMenu.openOnContextMenu(event, headerRef.current)
       }
-      {...focusHandlers}
     >
       <header ref={headerRef} className={styles.header}>
         <div className={styles.identity}>
