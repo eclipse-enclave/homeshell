@@ -309,13 +309,15 @@ Edits the agent catalog. Field meanings are in [API.md](API.md#agent-catalog).
 | `HOMESHELL_HOME_DIR` | desktop app | Data directory of the daemon to attach to or start |
 | `HOMESHELL_ADDR` | desktop app | Listen address of a daemon it starts |
 | `XDG_DATA_HOME` | daemon, CLI | Parent of the default data directory |
-| `XDG_RUNTIME_DIR` | daemon | Where [session bridge](ARCHITECTURE.md#session-bridge) sockets go |
+| `XDG_RUNTIME_DIR` | daemon | Where session bridge sockets go, when set |
 | `TERMINAL` | daemon | Emulator `terminal.emulator: auto` prefers, outside macOS |
 | `SHELL` | daemon | Shell for terminal windows with no command; else `/bin/sh` |
 | `CLAUDE_CONFIG_DIR` | daemon | Where Claude Code keeps its transcripts; else `~/.claude` |
 
 - `HOMESHELL_API_TOKEN`: the daemon warns when a pinned token under 32 characters guards a
   network-reachable bind.
+- `XDG_RUNTIME_DIR`: where the sockets go without it is in
+  [ARCHITECTURE.md](ARCHITECTURE.md#session-bridge).
 
 ### For tests
 

@@ -25,6 +25,25 @@ import (
 // connection. Other failures are not evidence that an agent can be relaunched.
 var ErrNotServing = errors.New("no bridge serving")
 
+// notServing reports whether a failed dial proves that no bridge serves the
+// socket, which is all that ErrNotServing and Listening go by.
+func notServing(dialErr error) bool {
+	return errors.Is(dialErr, fs.ErrNotExist) || errors.Is(dialErr, syscall.ECONNREFUSED)
+}
+
+// Listening reports whether a bridge accepts connections at sock, asking it
+// nothing. It is false only where a request would report ErrNotServing: a
+// failure that says neither way, the timeout included, is no proof that the
+// bridge is gone.
+func Listening(sock string, timeout time.Duration) bool {
+	conn, err := proto.Dial(sock, timeout)
+	if err == nil {
+		_ = conn.Close()
+		return true
+	}
+	return !notServing(err)
+}
+
 // Snapshot is the JSON payload served for a `dump` request.
 type Snapshot struct {
 	// Screen is the visible screen as plain text, one line per row, trailing
@@ -201,7 +220,7 @@ func Stop(ctx context.Context, sock string) error {
 func exchange(ctx context.Context, verb, sock string, run func(net.Conn) error) error {
 	conn, err := proto.DialContext(ctx, sock)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+		if notServing(err) {
 			err = fmt.Errorf("%w: %w", ErrNotServing, err)
 		}
 		return fmt.Errorf("sbridge %s %q: %w", verb, sock, err)

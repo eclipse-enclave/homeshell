@@ -6,10 +6,11 @@ import {
 } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { homeshellBin } from '../e2e-env';
 import { projectAndWorkstream } from '../enclave-helpers';
 import {
+  bridgeSockets,
   disposeIsolatedDaemons,
   isolatedHome,
   runtimeEnv,
@@ -22,11 +23,17 @@ type Daemon = Awaited<ReturnType<typeof startDaemon>>;
 // These tests use public HTTP/SSE and a real bridge/PTY, not the demo provider.
 // The scripted agent is an external terminal peer: no daemon internals or
 // persisted provider records are imported or manufactured by the tests.
+//
+// Without runtimeDir the daemon has no XDG_RUNTIME_DIR, and its HOME is its
+// home dir, so whatever it writes by default stays in there.
 async function startDaemon({
   version = 1,
   interval,
-}: { version?: number; interval?: number } = {}) {
+  runtimeDir = true,
+}: { version?: number; interval?: number; runtimeDir?: boolean } = {}) {
   const root = isolatedHome('poll');
+  const inherited = { ...process.env };
+  delete inherited.XDG_RUNTIME_DIR;
   writeFileSync(
     join(root, 'settings.json'),
     JSON.stringify({
@@ -46,9 +53,9 @@ async function startDaemon({
     {
       stdio: 'ignore',
       env: {
-        ...process.env,
+        ...inherited,
         PATH: `${dirname(homeshellBin)}:/usr/bin:/bin`,
-        ...runtimeEnv(root),
+        ...(runtimeDir ? runtimeEnv(root) : { HOME: root }),
         HOMESHELL_API_TOKEN: 'isolated-polling-test',
         HOMESHELL_UPDATE_BASE_URL: 'http://127.0.0.1:9/',
       },
@@ -489,6 +496,29 @@ test.describe('fast session polling', () => {
           5000,
         );
         expect((await agent.listed())?.state).not.toBe('stopped');
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  test("puts a session's socket where the platform keeps a user's", async () => {
+    test.setTimeout(60_000);
+    const daemon = await startDaemon({ runtimeDir: false });
+    try {
+      const agent = await startScriptedSession(daemon);
+      try {
+        const sockets = bridgeSockets(daemon.root).map((sock) =>
+          relative(daemon.root, sock),
+        );
+        expect(sockets).toHaveLength(1);
+        expect(sockets[0]).toMatch(
+          process.platform === 'darwin'
+            ? /^run\/[^/]+\.sock$/
+            : /^\.local\/state\/homeshell-[0-9a-f]{12}\/[^/]+\.sock$/,
+        );
       } finally {
         await agent.close();
       }

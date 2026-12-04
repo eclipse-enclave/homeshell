@@ -70,6 +70,55 @@ func TestDumpNotServing(t *testing.T) {
 	_ = os.Remove(sock)
 }
 
+// Listening and the requests have to agree on what proves that nobody serves
+// a socket: what Dump reports as ErrNotServing, Listening reports as false.
+func TestListeningAgreesWithNotServing(t *testing.T) {
+	dir := sbridgetest.TempDir(t)
+	served := filepath.Join(dir, "served.sock")
+	sbridgetest.Serve(t, served, func() string { return `{}` })
+	dead := filepath.Join(dir, "dead.sock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: dead, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.SetUnlinkOnClose(false)
+	_ = ln.Close()
+	// A directory that cannot be searched says neither way.
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sbridgetest.Serve(t, filepath.Join(locked, "bridge.sock"), func() string { return `{}` })
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+
+	for _, tc := range []struct {
+		name, sock string
+		want       bool
+		asRoot     bool // root searches any directory
+	}{
+		{"a served socket", served, true, true},
+		{"no socket file", filepath.Join(dir, "missing.sock"), false, true},
+		{"a socket file nobody listens on", dead, false, true},
+		{"a socket that cannot be reached", filepath.Join(locked, "bridge.sock"), true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !tc.asRoot && os.Geteuid() == 0 {
+				t.Skip("root can search the directory")
+			}
+			if got := Listening(tc.sock, time.Second); got != tc.want {
+				t.Errorf("Listening = %v, want %v", got, tc.want)
+			}
+			_, err := Dump(context.Background(), tc.sock)
+			if got := !errors.Is(err, ErrNotServing); got != tc.want {
+				t.Errorf("Dump error %v, want ErrNotServing only where Listening is false", err)
+			}
+		})
+	}
+}
+
 func TestDumpLongSocketPathDoesNotChangeWorkingDirectory(t *testing.T) {
 	base := sbridgetest.TempDir(t)
 	deep := filepath.Join(base, strings.Repeat("nested-", 25))

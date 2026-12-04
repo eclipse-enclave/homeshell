@@ -26,13 +26,31 @@ func TempDir(t testing.TB) string {
 	return dir
 }
 
+// maxSunPath is the longest socket path Listen binds as it is; it matches the
+// bound the bridge itself uses.
+const maxSunPath = 100
+
 // Listen serves connections until cleanup. Each handler has a bounded lifetime.
+// A path past sun_path is bound through a short symlink to its directory.
 func Listen(t testing.TB, sock string, handle func(net.Conn)) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("unix", sock)
+	bind := sock
+	if len(sock) > maxSunPath {
+		dir, err := os.MkdirTemp("/tmp", "hs-listen-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		alias := filepath.Join(dir, "d")
+		if err := os.Symlink(filepath.Dir(sock), alias); err != nil {
+			t.Fatal(err)
+		}
+		bind = filepath.Join(alias, filepath.Base(sock))
+	}
+	ln, err := net.Listen("unix", bind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +111,8 @@ func Bridge(t testing.TB, sock string, payload func() string) *Fake {
 		line, err := r.ReadString('\n')
 		line = strings.TrimSuffix(line, "\n")
 		switch {
+		case err == io.EOF && line == "":
+			// A caller that only checked whether something listens here.
 		case err != nil:
 			t.Errorf("request line = %q, %v", line, err)
 		case line == "sbridge-1 dump":

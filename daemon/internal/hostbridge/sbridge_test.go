@@ -2,6 +2,8 @@ package hostbridge
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -114,7 +116,7 @@ func TestBridgeRuntimeStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := callWithPrefix(t, logFile, "bridge serve ")
-	want := "bridge serve --sock " + r.sock("hs-abc") + " --exit-file " + filepath.Join(r.runDir, "hs-abc.exit.json") + " --dir /work/dir -- claude --model sonnet"
+	want := "bridge serve --sock " + r.sock("hs-abc") + " --exit-file " + exitFile(r.sock("hs-abc")) + " --dir /work/dir -- claude --model sonnet"
 	if got != want {
 		t.Errorf("argv\n got %q\nwant %q", got, want)
 	}
@@ -164,7 +166,7 @@ func TestBridgeRuntimeStartQuotesTheAgentsExit(t *testing.T) {
 // A deliberate stop leaves no exit record to report the session by.
 func TestBridgeRuntimeStopClearsTheExitRecord(t *testing.T) {
 	r := testBridgeRuntime(t)
-	record := filepath.Join(r.runDir, "hs-abc.exit.json")
+	record := exitFile(r.sock("hs-abc"))
 	if err := os.WriteFile(record, []byte(`{"code":0}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -479,5 +481,292 @@ func TestAvailable(t *testing.T) {
 	}
 	if err := r.Available(context.Background(), "no-such-agent-binary"); err == nil || !strings.Contains(err.Error(), "not found on PATH") {
 		t.Errorf("Available(missing agent) = %v", err)
+	}
+}
+
+func TestRunDirFor(t *testing.T) {
+	const linuxBase = "/home/dev/.local/share/homeshell"
+	const macBase = "/Users/dev/Library/Application Support/homeshell"
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		base string
+		env  runEnv
+		want string
+	}{
+		{
+			name: "linux with a runtime dir",
+			base: linuxBase,
+			env:  runEnv{goos: "linux", xdgRuntimeDir: "/run/user/1000", home: "/home/dev", tempDir: "/tmp"},
+			want: "/run/user/1000/homeshell-" + shortHash(linuxBase),
+		},
+		{
+			name: "macOS with a runtime dir",
+			base: macBase,
+			env:  runEnv{goos: "darwin", xdgRuntimeDir: "/run/user/1000", home: "/Users/dev", tempDir: "/tmp"},
+			want: "/run/user/1000/homeshell-" + shortHash(macBase),
+		},
+		{
+			name: "macOS keeps sockets in the state dir",
+			base: macBase,
+			env:  runEnv{goos: "darwin", home: "/Users/dev", tempDir: "/var/folders/x/T"},
+			want: macBase + "/run",
+		},
+		{
+			name: "macOS with a relative state dir",
+			base: "state",
+			env:  runEnv{goos: "darwin", home: "/Users/dev", tempDir: "/var/folders/x/T"},
+			want: filepath.Join(cwd, "state", "run"),
+		},
+		{
+			name: "linux without a runtime dir",
+			base: linuxBase,
+			env:  runEnv{goos: "linux", home: "/home/dev", tempDir: "/tmp"},
+			want: "/home/dev/.local/state/homeshell-" + shortHash(linuxBase),
+		},
+		{
+			name: "linux without a runtime dir or a home dir",
+			base: linuxBase,
+			env:  runEnv{goos: "linux", tempDir: "/tmp"},
+			want: "/tmp/homeshell-" + shortHash(linuxBase),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runDirFor(tc.base, tc.env); got != tc.want {
+				t.Errorf("runDirFor = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A default macOS install dials its sockets directly (proto.maxSunPath) for a
+// user name of up to 25 bytes, in either provider's state dir.
+func TestDefaultMacSocketPathsDialDirectly(t *testing.T) {
+	home := "/Users/" + strings.Repeat("u", 25) + "/Library/Application Support/homeshell"
+	for _, base := range []string{home, home + "/enclave"} {
+		r := Runtime{runDir: runDirFor(base, runEnv{goos: "darwin"})}
+		if got := len(r.sock("hs-11111111-2222-3333-4444-555555555555")); got > 100 {
+			t.Errorf("socket path under %s is %d bytes", base, got)
+		}
+	}
+}
+
+func TestSocketName(t *testing.T) {
+	const target = "hs-11111111-2222-3333-4444-555555555555"
+	sum := sha256.Sum256([]byte(target))
+	want := hex.EncodeToString(sum[:])[:12]
+	if got := socketName(target); got != want {
+		t.Errorf("socketName = %q, want %q", got, want)
+	}
+	if socketName(target) == socketName(target[:len(target)-1]+"6") {
+		t.Error("targets differing in their last character share a socket name")
+	}
+}
+
+func TestSockUsesTheDigestName(t *testing.T) {
+	r := Runtime{runDir: "/run/user/1000/homeshell-abc"}
+	if got, want := r.sock("hs-abc"), "/run/user/1000/homeshell-abc/"+socketName("hs-abc")+".sock"; got != want {
+		t.Errorf("sock = %q, want %q", got, want)
+	}
+	if got, want := exitFile(r.sock("hs-abc")), "/run/user/1000/homeshell-abc/"+socketName("hs-abc")+".exit.json"; got != want {
+		t.Errorf("exit file = %q, want %q", got, want)
+	}
+}
+
+// TestEarlierRunDir pins the run directory of the versions that named a socket
+// after its target: a session one of them started still serves there after an
+// upgrade.
+func TestEarlierRunDir(t *testing.T) {
+	const base = "/home/dev/.local/share/homeshell"
+	for _, tc := range []struct {
+		name string
+		env  runEnv
+		want string
+	}{
+		{
+			name: "with a runtime dir",
+			env:  runEnv{xdgRuntimeDir: "/run/user/1000", home: "/home/dev", tempDir: "/tmp"},
+			want: "/run/user/1000/homeshell-" + shortHash(base),
+		},
+		{
+			name: "without one",
+			env:  runEnv{home: "/home/dev", tempDir: "/tmp"},
+			want: "/home/dev/.local/state/homeshell-" + shortHash(base),
+		},
+		{
+			name: "without a home dir either",
+			env:  runEnv{tempDir: "/tmp"},
+			want: "/tmp/homeshell-" + shortHash(base),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := earlierRunDir(base, tc.env); got != tc.want {
+				t.Errorf("earlierRunDir = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// deadSocket leaves a socket file at path that nothing listens on, as a bridge
+// that died without cleanup does.
+func deadSocket(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSockFindsABridgeAnEarlierVersionStarted(t *testing.T) {
+	root := sbridgetest.TempDir(t)
+	earlier := filepath.Join(root, "e")
+	r := Runtime{runDir: filepath.Join(root, "r"), earlierDir: earlier}
+	current := filepath.Join(r.runDir, socketName("hs-abc")+".sock")
+	old := filepath.Join(earlier, "hs-abc.sock")
+
+	if got := r.sock("hs-abc"); got != current {
+		t.Errorf("with no socket anywhere sock = %q, want %q", got, current)
+	}
+	sbridgetest.Serve(t, old, func() string { return `{}` })
+	if got := r.sock("hs-abc"); got != old {
+		t.Errorf("with a bridge at the earlier socket sock = %q, want %q", got, old)
+	}
+	if got, want := exitFile(r.sock("hs-abc")), filepath.Join(earlier, "hs-abc.exit.json"); got != want {
+		t.Errorf("exit file = %q, want %q", got, want)
+	}
+	if got := r.sock("hs-other"); got != filepath.Join(r.runDir, socketName("hs-other")+".sock") {
+		t.Errorf("another target resolved to %q", got)
+	}
+	// A file at the new path is no reason to leave a bridge that answers.
+	deadSocket(t, current)
+	if got := r.sock("hs-abc"); got != old {
+		t.Errorf("with a dead new socket beside a live earlier one sock = %q, want %q", got, old)
+	}
+}
+
+// A socket file an earlier version's bridge left behind when it died is not
+// where the target is: Location has to name the socket a start will serve,
+// which a provider records before it starts the bridge.
+func TestSockIgnoresADeadEarlierSocket(t *testing.T) {
+	root := sbridgetest.TempDir(t)
+	r := Runtime{runDir: filepath.Join(root, "r"), earlierDir: filepath.Join(root, "e")}
+	deadSocket(t, filepath.Join(r.earlierDir, "hs-abc.sock"))
+	want := filepath.Join(r.runDir, socketName("hs-abc")+".sock")
+	if got := r.sock("hs-abc"); got != want {
+		t.Errorf("sock = %q, want %q", got, want)
+	}
+	if got := r.Location("hs-abc"); got != want {
+		t.Errorf("Location = %q, want %q", got, want)
+	}
+}
+
+// State, SendInput and Stop reach a bridge an earlier version started.
+func TestOperationsReachABridgeAnEarlierVersionStarted(t *testing.T) {
+	root := sbridgetest.TempDir(t)
+	r := Runtime{runDir: filepath.Join(root, "r"), earlierDir: filepath.Join(root, "e")}
+	old := filepath.Join(r.earlierDir, "hs-abc.sock")
+	fake := sbridgetest.Bridge(t, old, func() string { return `{"screen":"from the earlier bridge"}` })
+	ctx := context.Background()
+
+	if err := r.Probe(ctx, "hs-abc"); err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	snap, err := r.Snapshot(ctx, "hs-abc")
+	if err != nil || !strings.Contains(snap.Screen, "from the earlier bridge") {
+		t.Fatalf("Snapshot = %+v, %v", snap, err)
+	}
+	if err := r.SendInput(ctx, "hs-abc", "hello"); err != nil {
+		t.Fatalf("SendInput: %v", err)
+	}
+	if err := r.Stop(ctx, "hs-abc"); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	var lines []string
+	for _, req := range fake.Requests() {
+		lines = append(lines, strings.Fields(req.Line)[1])
+	}
+	if got := strings.Join(lines, " "); got != "send stop" {
+		t.Errorf("the earlier bridge received %q, want a send and a stop", got)
+	}
+	if got := r.Location("hs-abc"); got != old {
+		t.Errorf("Location = %q, want the earlier socket %q", got, old)
+	}
+}
+
+// A socket an earlier version's bridge left behind when it died is not where a
+// new bridge goes.
+func TestStartServesTheDigestNameBesideAStaleEarlierSocket(t *testing.T) {
+	r := testBridgeRuntime(t)
+	r.earlierDir = sbridgetest.TempDir(t)
+	stale := filepath.Join(r.earlierDir, "hs-abc.sock")
+	deadSocket(t, stale)
+	r.readyTimeout = time.Second
+	logFile := fakeBridge(t, r, `case "$2" in serve) sleep 2;; esac; exit 0`)
+	want := filepath.Join(r.runDir, socketName("hs-abc")+".sock")
+	go func() {
+		callWithPrefix(t, logFile, "bridge serve ")
+		sbridgetest.Serve(t, want, func() string { return `{}` })
+	}()
+	if err := r.Start(context.Background(), "hs-abc", "/work", []string{"claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if call := callWithPrefix(t, logFile, "bridge serve"); !strings.Contains(call, "--sock "+want+" ") {
+		t.Errorf("serve call = %q, want the socket %q", call, want)
+	}
+	if _, err := os.Lstat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the dead earlier socket is still there (%v)", err)
+	}
+}
+
+func TestStartRefusesWhileAnEarlierBridgeStillServes(t *testing.T) {
+	r := testBridgeRuntime(t)
+	r.earlierDir = sbridgetest.TempDir(t)
+	sbridgetest.Serve(t, filepath.Join(r.earlierDir, "hs-abc.sock"), func() string { return `{}` })
+	logFile := fakeBridge(t, r, `case "$2" in serve) sleep 2;; esac; exit 0`)
+	err := r.Start(context.Background(), "hs-abc", "/work", []string{"claude"})
+	if err == nil || !strings.Contains(err.Error(), "served by another running bridge") {
+		t.Fatalf("err = %v, want a refusal: a bridge still serves the target", err)
+	}
+	if logged, _ := os.ReadFile(logFile); strings.Contains(string(logged), "bridge serve") {
+		t.Errorf("a second bridge was started: %s", logged)
+	}
+}
+
+// A run directory on a filesystem without unix sockets fails the bind. The
+// error says how to move the sockets, which nothing else on screen does.
+func TestStartSaysHowToMoveSocketsWhenTheBindFails(t *testing.T) {
+	const bindRefused = "homeshell: listen unix 9779c61f07c3.sock: bind: operation not supported"
+	for _, tc := range []struct {
+		name, stderr  string
+		xdgRuntimeDir string
+		wantHint      bool
+	}{
+		{"bind refused", bindRefused, "", true},
+		{"bind refused in XDG_RUNTIME_DIR", bindRefused, "/run/user/1000", false},
+		{"another failure", "homeshell: exec: \"claude\": executable file not found in $PATH", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := runEnv{goos: "linux", xdgRuntimeDir: tc.xdgRuntimeDir, home: "/home/u", tempDir: "/tmp"}
+			r := newRuntime("/data", env)
+			r.runDir = sbridgetest.TempDir(t)
+			fakeBridge(t, &r, `echo '`+tc.stderr+`' >&2; exit 1`)
+			err := r.Start(context.Background(), "hs-abc", "/work", []string{"claude"})
+			if err == nil || !strings.Contains(err.Error(), tc.stderr) {
+				t.Fatalf("err = %v, want the bridge's own account", err)
+			}
+			if got := strings.Contains(err.Error(), "XDG_RUNTIME_DIR"); got != tc.wantHint {
+				t.Errorf("names XDG_RUNTIME_DIR = %v, want %v: %v", got, tc.wantHint, err)
+			}
+		})
 	}
 }

@@ -355,6 +355,7 @@ All files live in the data directory (`persist.DefaultDir`; [how it is chosen](C
 | `local-provider.json` | `provider/local` | Local System sessions and their bridge sockets |
 | `enclave-provider.json` | `provider/enclave` | Enclave and CLI sessions, containers, last titles, replacement marks |
 | `workstreams/` | core workstream provider | Managed copy and worktree directories (default location) |
+| `run/`, `enclave/run/` | `hostbridge` | [Session bridge](#session-bridge) sockets, on macOS |
 | `daemon.log` | `cli/spawn.go` | Output of a daemon started by `ensure-running` |
 
 - **Persisted** are the facts the user created: IDs, names, paths, providers, strategies,
@@ -405,10 +406,27 @@ the agent's PTY and serves screen snapshots on a unix socket; the wire format is
   upgrade replaces the file.
 - `hostbridge.Runtime` starts one detached `bridge serve` per session, sends input and stop,
   and builds the attach command (`homeshell bridge attach`) a terminal runs on open.
-- Sockets live under `$XDG_RUNTIME_DIR` (else `~/.local/state`) in `homeshell-<hash>/`,
-  namespaced per provider. Paths over the ~100-byte socket limit are dialed through a short
-  alias in `/tmp` (`sbridge/proto` `DialContext`). Why `/tmp`: macOS's `TMPDIR` is itself too
-  long.
+- Each provider's sockets live in a run directory picked from the directory the provider keeps
+  its state in (`hostbridge` `runDirFor`):
+
+  | Condition | Run directory |
+  |---|---|
+  | `XDG_RUNTIME_DIR` is set, on any system | `$XDG_RUNTIME_DIR/homeshell-<hash>/` |
+  | unset, on macOS | `run/` in the state directory |
+  | unset, elsewhere | `~/.local/state/homeshell-<hash>/` |
+
+  - `<hash>` is a digest of the state directory. Why: daemons with different data directories
+    must not answer for each other's sessions.
+  - On macOS that is `run/` and `enclave/run/` in the data directory. Why: macOS has no runtime
+    directory, and an app's files belong under `~/Library`. A data directory on a filesystem
+    without unix sockets needs `XDG_RUNTIME_DIR`, and the error of a failed start says so.
+- A socket file is named by a 12-hex digest of its session's target, with the exit record
+  beside it under the same name (`socketName`). Why: no target is too long for a socket path.
+- A bridge that an earlier version started keeps the socket it has, named `<target>.sock` in
+  `homeshell-<hash>/` under `$XDG_RUNTIME_DIR` or `~/.local/state`. `Runtime.sock` uses that
+  socket while a bridge listens on it. Why: live sessions carry on across an upgrade.
+- Paths over the ~100-byte socket limit are dialed through a short alias in `/tmp`
+  (`sbridge/proto` `DialContext`). Why `/tmp`: macOS's `TMPDIR` is itself too long.
 - **Polling.** Every refresh interval (a provider setting) each provider reads one bounded snapshot
   per session over the socket (`sbridge.Dump`), in parallel (`provider.Fanout`) with a
   per-read budget. Why: one hung bridge must not stall the tick.

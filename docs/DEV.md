@@ -197,11 +197,9 @@ flowchart LR
 - The root holds `bin/` (the run's one daemon build), `h/` (isolated daemon homes and fixture
   dirs), `run/` (the shared daemon's `XDG_RUNTIME_DIR`, where its bridge sockets go) and
   `settings.lock`.
-- Socket budget: a unix socket path has at most 107 bytes. An isolated home is its own
-  `XDG_RUNTIME_DIR`, so its bridge sockets end `<home>/homeshell-<12 hex>/hs-<uuid>.sock`.
-  `isolatedHome` (`src/isolated-daemon.ts`) takes a prefix of at most 4 chars and throws when
-  that path would pass 107 bytes. Under the default root this leaves room for a `TMPDIR` of up
-  to 11 bytes (`/var/tmp` has 8); otherwise set a shorter `HOMESHELL_E2E_ROOT`.
+- An isolated home (`isolatedHome` in `src/isolated-daemon.ts`) is its daemon's
+  `XDG_RUNTIME_DIR` too. Why: the teardown stops every bridge with a socket under the home
+  (`bridgeSockets`).
 - The daemon web server builds `bin/homeshell` and runs it; every spec and helper runs that same
   binary. `src/global-setup.ts` rebuilds it only when a reused daemon skipped the build. Why: web
   servers start before `globalSetup`, and one build per run instead of one per worker.
