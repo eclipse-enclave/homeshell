@@ -22,11 +22,25 @@ BIN_DIR   := bin
 BINARY    := $(BIN_DIR)/homeshell
 DESKTOP_DIR := desktop
 DESKTOP_BIN := $(BIN_DIR)/homeshell-desktop
+MAC_APP   := $(BIN_DIR)/HomeShell.app
+MAC_ICNS  := $(BIN_DIR)/homeshell.icns
+# The oldest macOS the app runs on. Without a deployment target clang builds
+# for the SDK's macOS. MACOS_CGO_CFLAGS repeats it because the Go build cache
+# ignores MACOSX_DEPLOYMENT_TARGET, and would otherwise link cgo objects
+# compiled for another macOS. Both reach every recipe on macOS, so a cgo binary
+# targets the same macOS whichever goal built it. What Go links itself gets
+# Go's own minimum whatever is set here, and that must not be later than this.
+MACOS_MIN := 13.0
+MACOS_CGO_CFLAGS := -O2 -g -mmacosx-version-min=$(MACOS_MIN)
+ifeq ($(shell uname -s),Darwin)
+export MACOSX_DEPLOYMENT_TARGET := $(MACOS_MIN)
+export CGO_CFLAGS := $(MACOS_CGO_CFLAGS)
+endif
 WEB_DIST  := webapp/apps/web/dist
 FAVICON   := webapp/apps/web/public/favicon.svg
 EMBED_DIR := daemon/internal/webui/dist
 
-.PHONY: all help setup check-tools build build-webapp embed build-daemon build-desktop check-webview check-desktop-linkage archive deb deb-quick rpm dmg icon check-icon test-icon run run-local run-desktop run-desktop-local dev dev-local dev-demo dev-daemon dev-update dev-update-build dev-update-server dev-update-daemon dev-webapp test test-docs-lint test-release-scripts test-e2e check-dev-targets print-dev-token lint docs-lint fmt clean
+.PHONY: all help setup check-tools build build-webapp embed build-daemon build-desktop check-webview check-desktop-linkage archive deb deb-quick rpm dmg app-macos icon check-icon test-icon test-macos-app run run-local run-desktop run-desktop-local dev dev-local dev-demo dev-daemon dev-update dev-update-build dev-update-server dev-update-daemon dev-webapp test test-docs-lint test-release-scripts test-e2e check-dev-targets print-dev-token lint docs-lint fmt clean
 
 all: build
 
@@ -110,6 +124,19 @@ ifneq ($(DESKTOP_PKG_CONFIG),)
 	}
 endif
 
+## app-macos    assemble bin/HomeShell.app from the daemon and desktop shell (macOS only)
+ifeq ($(shell uname -s),Darwin)
+app-macos: build build-desktop $(MAC_ICNS)
+	packaging/macos/build-app.sh "$(VERSION)" $(BINARY) $(DESKTOP_BIN) $(MAC_ICNS) $(MAC_APP)
+
+$(MAC_ICNS): packaging/linux/homeshell.png packaging/macos/build-icns.sh
+	@mkdir -p $(@D)
+	packaging/macos/build-icns.sh $< $@
+else
+app-macos:
+	@printf 'app-macos needs macOS (sips, iconutil and the WebKit framework).\n'; exit 1
+endif
+
 # Name the package to install. Without this the failure is a wall of pkg-config
 # and cgo output that never says which library is missing.
 check-webview:
@@ -158,6 +185,10 @@ check-icon:
 
 test-icon:
 	bash packaging/favicon.test.sh
+
+## test-macos-app  test the macOS app bundle script (macOS only; run by `make test`)
+test-macos-app:
+	bash packaging/macos/build-app.test.sh
 
 ## archive      build the standalone dist/homeshell-<os>-<arch>.tar.gz (web UI embedded)
 ##              Usage: make archive [GOOS=linux GOARCH=arm64] [BUILD_CHANNEL=rolling]
@@ -241,8 +272,6 @@ rpm: embed
 	@echo "Package built: $(DIST_DIR)/"
 
 # CGO cross-arch builds work on macOS: Xcode's clang targets arm64 and x86_64.
-# Without a deployment target clang builds for the SDK's macOS; 12 is Go's minimum.
-dmg: export MACOSX_DEPLOYMENT_TARGET := 12.0
 dmg: embed
 	$(require_release_version)
 	@[ "$$(uname -s)" = Darwin ] || { echo "make dmg needs macOS (hdiutil, iconutil, the WebKit framework)"; exit 1; }
@@ -252,14 +281,23 @@ dmg: embed
 	(cd $(DESKTOP_DIR) && CGO_ENABLED=1 GOOS=darwin GOARCH=$(GOARCH) $(GO) build -trimpath \
 		-ldflags "-X main.version=$(VERSION)" -o "$$stage/homeshell-desktop" ./cmd/homeshell-desktop) && \
 	packaging/macos/build-icns.sh packaging/linux/homeshell.png "$$stage/homeshell.icns" && \
+	packaging/macos/build-app.sh "$(VERSION)" "$$stage/homeshell" "$$stage/homeshell-desktop" \
+		"$$stage/homeshell.icns" "$$stage/volume/HomeShell.app" && \
+	ln -s /Applications "$$stage/volume/Applications" && \
 	mkdir -p $(DIST_DIR) && \
-	packaging/macos/build-app.sh "$(VERSION)" "$(GOARCH)" "$$stage/homeshell" \
-		"$$stage/homeshell-desktop" "$$stage/homeshell.icns" $(DIST_DIR)
+	hdiutil create -volname HomeShell -srcfolder "$$stage/volume" -ov -format UDZO \
+		"$(DIST_DIR)/HomeShell-$(VERSION)-$(GOARCH).dmg"
 
 ## run-desktop   build daemon + web + desktop shell, then open the desktop window
-##               (HOMESHELL_HOME_DIR / HOMESHELL_ADDR pick the daemon to attach to)
+##               (HOMESHELL_HOME_DIR / HOMESHELL_ADDR pick the daemon to attach to;
+##               on macOS it runs bin/HomeShell.app)
+ifeq ($(shell uname -s),Darwin)
+run-desktop: app-macos
+	open -W -n $(MAC_APP) --env HOMESHELL_HOME_DIR="$(HOMESHELL_HOME_DIR)" --env HOMESHELL_ADDR="$(HOMESHELL_ADDR)"
+else
 run-desktop: build build-desktop
 	HOMESHELL_HOME_DIR="$(HOMESHELL_HOME_DIR)" HOMESHELL_ADDR="$(HOMESHELL_ADDR)" ./$(DESKTOP_BIN)
+endif
 
 ## run-desktop-local  like run-desktop against db/<branch>, so it attaches to a
 ##                    `make run-local` daemon instead of colliding with it
@@ -342,7 +380,7 @@ dev-webapp:
 	cd webapp/apps/web && $(PNPM) exec vite dev
 
 ## test         run daemon and webapp unit tests (+ docs-lint, release-script and dev-target gates)
-test: test-docs-lint test-release-scripts test-icon check-dev-targets
+test: test-docs-lint test-release-scripts test-icon test-macos-app check-dev-targets
 	cd daemon && $(GO) test -tags=dev ./...
 	cd $(DESKTOP_DIR) && $(GO) test ./internal/...
 	cd webapp && $(PNPM) nx run-many -t test
@@ -387,6 +425,30 @@ check-dev-targets:
 		echo "  (see PREBUILT above). 0: this check stopped matching and now proves nothing."; \
 		exit 1; \
 	}
+
+# print-macos-target exists only for check-macos-target: it prints the deployment
+# target and cgo flags that a recipe sees when its target is a goal of its own.
+print-macos-target:
+	@echo "$$MACOSX_DEPLOYMENT_TARGET $$CGO_CFLAGS"
+
+## check-macos-target  check that a build on macOS gets the deployment target whichever
+##              goals make was given (run by `make test`)
+#
+# Why it exists: a deployment target set only on app-macos and dmg misses a binary
+# built as a goal of its own, as in `make build-desktop app-macos`. That binary targets
+# the SDK's macOS and the bundle fails build-app.sh's check. See docs/DEV.md, "macOS
+# target gate".
+.PHONY: check-macos-target print-macos-target
+test: check-macos-target
+check-macos-target:
+ifeq ($(shell uname -s),Darwin)
+	@seen=$$($(MAKE) --no-print-directory print-macos-target); \
+	test "$$seen" = "$(MACOS_MIN) $(MACOS_CGO_CFLAGS)" || { \
+		echo "a goal of its own sees the deployment target and cgo flags as '$$seen',"; \
+		echo "want '$(MACOS_MIN) $(MACOS_CGO_CFLAGS)': what it builds would target the SDK's macOS"; \
+		exit 1; \
+	}
+endif
 
 ## test-docs-lint  test the docs lint against throwaway repos (scripts/docs-lint)
 test-docs-lint:
