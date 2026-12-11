@@ -317,6 +317,9 @@ type SessionCapabilities struct {
 	// OpensIn is where opening the session takes the user: "ide" for a host
 	// IDE attached to its container; empty for a terminal.
 	OpensIn string `json:"opensIn,omitempty"`
+	// AttachImage is whether the session can take an image (POST {s}/image).
+	// It says what the session can do, not what its state allows right now.
+	AttachImage bool `json:"attachImage,omitempty"`
 }
 
 // SessionDetail is one labelled value of a session, such as "Container" and

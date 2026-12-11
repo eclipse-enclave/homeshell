@@ -316,6 +316,7 @@ Paths are under `/api/projects/{projectId}`; `{ws}` stands for `/workstreams/{wo
 | `GET {s}/launch-config` | | `{providerId, optionId, config, schema, continueRefusal?}` |
 | `POST {s}/prompt` | `{text}` | |
 | `POST {s}/key` | `{key}` | |
+| `POST {s}/image` | Raw PNG or JPEG bytes | `{path}` |
 | `POST {s}/open` | `{mode?}` | Open result |
 | `PATCH {s}` | `{title}` | |
 | `DELETE {s}/title` | | |
@@ -350,16 +351,32 @@ Paths are under `/api/projects/{projectId}`; `{ws}` stands for `/workstreams/{wo
   already terminal has it only if its provider reports when it ended. A daemon restart keeps it
   ([Persistence](ARCHITECTURE.md#persistence)).
 - **Capabilities** (`capabilities: {live, takeOver, stopWarning?, takeOverWarning?, note?,
-  opensIn?}`) are what a client may do with one session. Absent means the session is live
-  (HomeShell sees and types into it), offers no take-over, needs no warning and opens in a
-  terminal. The provider authors the text: the warnings a client shows before a stop or delete
-  and before a take-over, and the `note` it shows on the session's row. `opensIn: "ide"` says
-  Open takes the user to a host IDE instead, which the Open button says. Derived, never
-  persisted. Providers' own capabilities are in [PROVIDERS.md](PROVIDERS.md#capabilities).
+  opensIn?, attachImage?}`) are what a client may do with one session. Absent means the session is
+  live (HomeShell sees and types into it), offers no take-over, needs no warning, opens in a
+  terminal and takes no images. The provider authors the text: the warnings a client shows before
+  a stop or delete and before a take-over, and the `note` it shows on the session's row.
+  `opensIn: "ide"` says Open takes the user to a host IDE instead, which the Open button says.
+  `attachImage` says the session can take an image at all, not that its state allows one now.
+  Derived, never persisted. Providers' own capabilities are in
+  [PROVIDERS.md](PROVIDERS.md#capabilities).
 - **Details** (`details: [{label, value}]`) are labelled values a client shows in the session's
   details, each with a button to copy the value, such as an Enclave session's container name.
   Authored by the provider, never persisted.
 - **Prompt** sends one line of text; body at most 64 KiB (`413`).
+- **Image** attaches an image to the session's agent without submitting its input, and answers
+  with the image's path as the agent sees it. The body is the image itself, its type the
+  `Content-Type`; covered by the same token and origin guard as every endpoint.
+
+  | Status | When |
+  |---|---|
+  | `413` | Body over 10 MiB, a limit of this endpoint only |
+  | `400` | `Content-Type` not `image/png` or `image/jpeg`, or the bytes are not that type |
+  | `501` | The session doesn't declare `attachImage` |
+  | `409` | The session is stopped, or not `idle` or `running` |
+  | `500` | The provider's attach failed; its message is the `error` |
+
+  Why only `idle` and `running`: an image typed into a permission menu can pick an option, and a
+  starting agent may drop it.
 - **Key** sends one of `up`, `down`, `left`, `right`, `enter`, `escape`, `tab`, for navigating
   an agent's menu (`provider.SessionKeys`); another key is `400`.
 - **Open** `mode` defaults to `terminal`.
@@ -419,7 +436,8 @@ part of `/settings`.
 - `PATCH` keeps fields it does not mention. An agent's ID and a row's agent are fixed.
 - Deleting an agent deletes its settings and models.
 - `404` for a missing row, `409` for a taken ID or a duplicate field, `400` for a row the daemon
-  could not act on, `503` without a catalog.
+  could not act on (including an unknown [`imagePaste`](CONFIGURATION.md#sessions--agents) format),
+  `503` without a catalog.
 - Nothing is checked against the agent's CLI. Why: the agent is the authority on its own flags
   and models, and a wrong value fails at launch with the agent's own message.
 
