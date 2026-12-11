@@ -11,6 +11,7 @@ import { openWorkstreamCard } from './workstream-helpers';
 test('settings open on the selected category and close back to the list', async ({
   page,
   request,
+  mod,
 }) => {
   const { card } = await openWorkstreamCard(
     page,
@@ -21,7 +22,7 @@ test('settings open on the selected category and close back to the list', async 
   );
   await card.focus();
 
-  await page.keyboard.press('ControlOrMeta+,');
+  await page.keyboard.press(`${mod}+,`);
   await expect(
     page
       .getByRole('navigation', { name: 'Settings categories' })

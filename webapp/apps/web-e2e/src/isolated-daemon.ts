@@ -1,5 +1,4 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -28,74 +27,54 @@ async function waitFor(
   return predicate();
 }
 
-/** The longest unix socket path: `sun_path` has 108 bytes, its NUL included. */
-export const MAX_SOCKET_PATH = 107;
-
-/**
- * The longest bridge socket a daemon with `runtimeDir` as its
- * `XDG_RUNTIME_DIR` creates: `<dir>/homeshell-<12 hex>/hs-<uuid>.sock`, a
- * local session's (`hostbridge.New` in the daemon).
- */
-export const worstSocketPath = (runtimeDir: string) =>
-  join(runtimeDir, `homeshell-${'0'.repeat(12)}`, `hs-${randomUUID()}.sock`);
-
-/**
- * Throws when a bridge under `runtimeDir` could not bind its socket, so a run
- * under a long `TMPDIR` fails here, naming the cause, rather than in a bridge.
- */
-export function checkSocketBudget(runtimeDir: string): void {
-  const path = worstSocketPath(runtimeDir);
-  const length = Buffer.byteLength(path);
-  if (length <= MAX_SOCKET_PATH) return;
-  throw new Error(
-    `bridge sockets under ${runtimeDir} would be ${length} bytes (${path}), past the ` +
-      `${MAX_SOCKET_PATH} a unix socket path allows: use a shorter TMPDIR or HOMESHELL_E2E_ROOT`,
-  );
-}
-
 /**
  * A home dir for an isolated daemon under the run's root. It is also the
  * daemon's runtime dir (`XDG_RUNTIME_DIR`), where its bridges' sockets go:
  * pass `runtimeEnv(home)` to the daemon so `disposeIsolatedHome` finds every
- * bridge it started. `prefix` has at most 4 chars, which keeps the sockets
- * within budget under a `TMPDIR` of up to 11 bytes (`/var/tmp` has 8).
+ * bridge it started.
  */
 export function isolatedHome(prefix: string): string {
-  if (prefix.length > 4) {
-    throw new Error(`isolated home prefix "${prefix}" has at most 4 chars (socket path budget)`);
-  }
-  const home = scratchDir(`${prefix}-`);
-  try {
-    checkSocketBudget(home);
-  } catch (err) {
-    rmSync(home, { recursive: true, force: true });
-    throw err;
-  }
-  return home;
+  return scratchDir(`${prefix}-`);
 }
 
 export const runtimeEnv = (home: string) => ({ XDG_RUNTIME_DIR: home });
 
-/** The bridge sockets under a runtime dir: `<dir>/homeshell-<hash>/<target>.sock`. */
-export function bridgeSockets(runtimeDir: string): string[] {
-  if (!existsSync(runtimeDir)) return [];
-  return readdirSync(runtimeDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name.startsWith('homeshell-'))
-    .flatMap((entry) => {
-      const dir = join(runtimeDir, entry.name);
-      return readdirSync(dir)
+const socketsIn = (dir: string) =>
+  existsSync(dir)
+    ? readdirSync(dir)
         .filter((name) => name.endsWith('.sock'))
-        .map((name) => join(dir, name));
-    });
+        .map((name) => join(dir, name))
+    : [];
+
+const namespacesIn = (dir: string) =>
+  existsSync(dir)
+    ? readdirSync(dir, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && entry.name.startsWith('homeshell-'))
+        .map((entry) => join(dir, entry.name))
+    : [];
+
+/**
+ * The bridge sockets of a daemon whose home, runtime dir and `HOME` are all
+ * `dir`, in every place `hostbridge.New` in the daemon puts them:
+ * `homeshell-<hash>/` (a runtime dir), `run/` and `enclave/run/` (a home on
+ * macOS), and `.local/state/homeshell-<hash>/` (a `HOME` elsewhere).
+ */
+export function bridgeSockets(dir: string): string[] {
+  return [
+    join(dir, 'run'),
+    join(dir, 'enclave', 'run'),
+    ...namespacesIn(dir),
+    ...namespacesIn(join(dir, '.local', 'state')),
+  ].flatMap(socketsIn);
 }
 
 /**
- * Stops every bridge with a socket under `runtimeDir`, in parallel. Bridges
+ * Stops every bridge `bridgeSockets` finds under `dir`, in parallel. Bridges
  * outlive their daemon by design, so nothing else ever stops them.
  */
-export async function stopBridges(runtimeDir: string): Promise<void> {
+export async function stopBridges(dir: string): Promise<void> {
   await Promise.all(
-    bridgeSockets(runtimeDir).map((sock) =>
+    bridgeSockets(dir).map((sock) =>
       execFileAsync(homeshellBin, ['bridge', 'stop', '--sock', sock, '--timeout', '5s'], {
         timeout: 10_000,
       }).catch(() => undefined),

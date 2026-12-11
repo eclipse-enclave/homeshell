@@ -25,6 +25,25 @@ import (
 // connection. Other failures are not evidence that an agent can be relaunched.
 var ErrNotServing = errors.New("no bridge serving")
 
+// notServing reports whether a failed dial proves that no bridge serves the
+// socket, which is all that ErrNotServing and Listening go by.
+func notServing(dialErr error) bool {
+	return errors.Is(dialErr, fs.ErrNotExist) || errors.Is(dialErr, syscall.ECONNREFUSED)
+}
+
+// Listening reports whether a bridge accepts connections at sock, asking it
+// nothing. It is false only where a request would report ErrNotServing: a
+// failure that says neither way, the timeout included, is no proof that the
+// bridge is gone.
+func Listening(sock string, timeout time.Duration) bool {
+	conn, err := proto.Dial(sock, timeout)
+	if err == nil {
+		_ = conn.Close()
+		return true
+	}
+	return !notServing(err)
+}
+
 // Snapshot is the JSON payload served for a `dump` request.
 type Snapshot struct {
 	// Screen is the visible screen as plain text, one line per row, trailing
@@ -171,7 +190,8 @@ func responseOr(conn net.Conn, writeErr error) error {
 
 // Stop shuts the bridge down: the agent gets SIGTERM, and its process group
 // SIGKILL once the grace (the deadline less stopReserve) runs out. A bridge
-// that is not serving is already stopped.
+// that is not serving is already stopped, and so is one that hangs up without
+// an answer: it does that only on its way out, when its agent has just exited.
 func Stop(ctx context.Context, sock string) error {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
@@ -182,7 +202,7 @@ func Stop(ctx context.Context, sock string) error {
 	grace := max(time.Until(deadline)-stopReserve, time.Second)
 	err := exchange(ctx, "stop", sock, func(conn net.Conn) error {
 		if err := proto.WriteHandshake(conn, proto.Handshake{Kind: proto.KindStop, GraceMs: int(grace.Milliseconds())}); err != nil {
-			return err
+			return responseOr(conn, err)
 		}
 		if err := proto.ReadResponse(conn); err != nil {
 			return err
@@ -191,17 +211,24 @@ func Stop(ctx context.Context, sock string) error {
 		_, err := io.Copy(io.Discard, conn)
 		return err
 	})
-	if errors.Is(err, ErrNotServing) {
+	if errors.Is(err, ErrNotServing) || hungUp(err) {
 		return nil
 	}
 	return err
+}
+
+// hungUp reports whether err is the bridge closing the connection without
+// answering the request.
+func hungUp(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, syscall.ENOTCONN)
 }
 
 // exchange runs one request on its own connection, bounded by ctx.
 func exchange(ctx context.Context, verb, sock string, run func(net.Conn) error) error {
 	conn, err := proto.DialContext(ctx, sock)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+		if notServing(err) {
 			err = fmt.Errorf("%w: %w", ErrNotServing, err)
 		}
 		return fmt.Errorf("sbridge %s %q: %w", verb, sock, err)

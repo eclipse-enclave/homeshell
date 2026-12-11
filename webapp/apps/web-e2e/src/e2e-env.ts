@@ -18,11 +18,7 @@ export const daemonDir = join(repoRoot, 'daemon');
 
 const hash = createHash('sha256').update(repoRoot).digest();
 
-/**
- * The per-checkout temp root. Kept short: bridge sockets of isolated daemons
- * live a few levels below it and a unix socket path has at most 107 bytes
- * (`checkSocketBudget` in isolated-daemon.ts).
- */
+/** The per-checkout temp root. */
 export const e2eRoot =
   process.env.HOMESHELL_E2E_ROOT ||
   join(tmpdir(), `hs-e2e-${hash.toString('hex').slice(0, 6)}`);
@@ -55,7 +51,7 @@ export const sharedRuntimeDir = join(e2eRoot, 'run');
 
 /**
  * A fresh scratch dir under the run's root, for an isolated daemon's home or a
- * spec's fixture files. Keep `prefix` short (see `e2eRoot`).
+ * spec's fixture files.
  */
 export function scratchDir(prefix: string): string {
   mkdirSync(scratchRoot, { recursive: true });

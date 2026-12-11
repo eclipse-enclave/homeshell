@@ -162,6 +162,7 @@ test('pasting an image with no text attaches it', async ({
   page,
   context,
   request,
+  mod,
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const card = await demoSessionRow(request, page);
@@ -169,7 +170,7 @@ test('pasting an image with no text attaches it', async ({
 
   await copyImage(page);
   await box.focus();
-  await page.keyboard.press('ControlOrMeta+V');
+  await page.keyboard.press(`${mod}+V`);
 
   await expect(card.getByRole('status')).toHaveText(/^Image attached: /);
   await expect(card.getByTestId('session-preview-full')).toContainText(
@@ -182,6 +183,7 @@ test('pasting text that comes with an image stays a text paste', async ({
   page,
   context,
   request,
+  mod,
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const card = await demoSessionRow(request, page);
@@ -189,7 +191,7 @@ test('pasting text that comes with an image stays a text paste', async ({
 
   await copyImage(page, 'copied from a page');
   await box.focus();
-  await page.keyboard.press('ControlOrMeta+V');
+  await page.keyboard.press(`${mod}+V`);
 
   await expect(box).toHaveValue('copied from a page');
   await expect(card.getByText(/Image attached/)).toHaveCount(0);

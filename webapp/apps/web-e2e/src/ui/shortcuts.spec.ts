@@ -8,10 +8,12 @@ import { addEmptyProject } from '../projects';
 
 test('the Ctrl/Cmd+K Ctrl/Cmd+S chord shows the shortcut reference', async ({
   page,
+  mac,
+  mod,
 }) => {
   await loadApp(page);
-  await page.keyboard.press('ControlOrMeta+K');
-  await page.keyboard.press('ControlOrMeta+S');
+  await page.keyboard.press(`${mod}+K`);
+  await page.keyboard.press(`${mod}+S`);
 
   const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
   await expect(dialog).toBeVisible();
@@ -24,7 +26,7 @@ test('the Ctrl/Cmd+K Ctrl/Cmd+S chord shows the shortcut reference', async ({
     anywhere.getByRole('row', {
       name: /New session in the selected workstream/,
     }),
-  ).toContainText('Ctrl+Shift+`');
+  ).toContainText(mac ? '⌃⇧`' : 'Ctrl+Shift+`');
   await expect(
     anywhere.getByRole('row', { name: /list the commands instead/ }),
   ).toContainText('>');

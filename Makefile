@@ -396,9 +396,12 @@ test-docs-lint:
 test-release-scripts:
 	bash scripts/release.test.sh
 
+# Extra Playwright arguments for test-e2e, e.g. E2E_ARGS='--project=api --project=ui'.
+E2E_ARGS ?=
+
 ## test-e2e     run Playwright e2e tests (daemon API + web UI); starts both servers
 test-e2e:
-	cd webapp && $(PNPM) nx e2e @homeshell/web-e2e
+	cd webapp && $(PNPM) nx e2e @homeshell/web-e2e $(if $(strip $(E2E_ARGS)),-- $(E2E_ARGS))
 
 ## fmt          format Go source files
 fmt:

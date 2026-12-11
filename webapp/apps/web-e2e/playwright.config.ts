@@ -9,12 +9,13 @@ import {
 } from './src/e2e-env';
 
 /**
- * Two end-to-end suites (see docs/ARCHITECTURE.md, "Principles"):
+ * The end-to-end projects (see docs/ARCHITECTURE.md, "Principles"):
  *
  * - `api` runs black-box against the daemon's public HTTP API — no browser,
  *   no UI. These tests must survive a potential daemon rewrite.
- * - `ui` drives the web app in Chromium against the vite dev server, which
- *   proxies /api to the daemon (the same wiring `make dev` uses).
+ * - `ui` drives the web app in Chromium, reporting Linux, against the vite dev
+ *   server, which proxies /api to the daemon (the same wiring `make dev` uses).
+ * - `ui-mac` runs the keyboard specs of `ui` in a browser that reports macOS.
  *
  * Both servers are started automatically; already-running dev servers are
  * reused outside CI. Their ports, the daemon build and every temp file come
@@ -30,6 +31,9 @@ const WEB_URL = webUrl;
 process.env.HOMESHELL_E2E_ROOT = e2eRoot;
 process.env.HOMESHELL_E2E_BIN = homeshellBin;
 process.env.HOMESHELL_E2E_RUN_START ||= String(Date.now());
+// It takes precedence over -home-dir, so every daemon the run starts would read and
+// write the file it names instead of the settings.json seeded in its home.
+delete process.env.HOMESHELL_SETTINGS_FILE;
 
 /** 4 locally (`PW_WORKERS` overrides; a number or a percentage), Playwright's default in CI. */
 const workers =
@@ -57,6 +61,16 @@ const API_TOKEN = process.env.HOMESHELL_API_TOKEN;
 // e2e never reads or writes the developer's real data directory
 // (docs/ARCHITECTURE.md, "Persistence").
 const E2E_HOME_DIR = resolve(__dirname, '../../../db/e2e');
+
+/** Desktop Chrome, which reports Windows, made to report `platform` instead. */
+function chromeOn(platform: string) {
+  const device = devices['Desktop Chrome'];
+  const userAgent = device.userAgent.replace(/\([^)]*\)/, `(${platform})`);
+  if (!userAgent.includes(platform)) {
+    throw new Error(`no platform to replace in ${device.userAgent}`);
+  }
+  return { ...device, userAgent };
+}
 
 export default defineConfig({
   testDir: './src',
@@ -92,7 +106,16 @@ export default defineConfig({
     {
       name: 'ui',
       testMatch: /ui\/.*\.spec\.ts/,
-      use: { ...devices['Desktop Chrome'], baseURL: WEB_URL },
+      use: { ...chromeOn('X11; Linux x86_64'), baseURL: WEB_URL },
+    },
+    {
+      name: 'ui-mac',
+      testMatch:
+        /ui\/(keyboard-[^/]*|shortcuts|command-palette|mnemonics)\.spec\.ts/,
+      use: {
+        ...chromeOn('Macintosh; Intel Mac OS X 10_15_7'),
+        baseURL: WEB_URL,
+      },
     },
   ],
   webServer: [

@@ -54,6 +54,9 @@ const (
 	sbridgeReadyTimeout = 2 * time.Second
 	sbridgeReadyStep    = 50 * time.Millisecond
 	sbridgeReapDelay    = 1 * time.Second
+	// listenTimeout bounds the connection attempt that tells whether an
+	// earlier version's bridge still listens (sock).
+	listenTimeout = 250 * time.Millisecond
 )
 
 // Runtime runs host PTY sessions under detached `homeshell bridge serve`
@@ -64,7 +67,13 @@ const (
 // `KillMode=control-group`).
 type Runtime struct {
 	runDir string // sockets, one per target
-	exe    string // runs the bridge (tests); empty means this executable
+	// earlierDir is where versions that named a socket after its target kept
+	// them (earlierRunDir); empty when there is nowhere to look.
+	earlierDir string
+	// inRuntimeDir is whether XDG_RUNTIME_DIR chose runDir, which leaves
+	// bindAdvice nothing to say.
+	inRuntimeDir bool
+	exe          string // runs the bridge (tests); empty means this executable
 
 	// readyTimeout overrides sbridgeReadyTimeout in Start (tests); zero
 	// means the default.
@@ -72,31 +81,79 @@ type Runtime struct {
 }
 
 // New returns the sbridge-backed Runtime, its socket directory
-// namespaced by stateBase — the daemon's resolved home directory.
-//
-// Sockets stay under XDG_RUNTIME_DIR (tmpfs: reboots garbage-collect stale
-// sockets, per-user, short paths, and the directory the spec reserves for
-// exactly this; a networked home cannot host a unix socket at all, so the data
-// directory is not an option) with a state-dir fallback. The namespace is what
-// makes -home-dir mean the same thing for sockets as it already does for the
-// session store: two daemons with different home directories keep separate
-// stores, so they must keep separate socket namespaces or they collide on a
-// target name and each answers liveness probes for the other's sessions.
+// namespaced by stateBase, the daemon's resolved home directory (runDirFor).
 func New(stateBase string) Runtime {
-	return Runtime{runDir: filepath.Join(runRoot(), "homeshell-"+shortHash(stateBase))}
+	home, _ := os.UserHomeDir()
+	return newRuntime(stateBase, runEnv{
+		goos:          runtime.GOOS,
+		xdgRuntimeDir: os.Getenv("XDG_RUNTIME_DIR"),
+		home:          home,
+		tempDir:       os.TempDir(),
+	})
 }
 
-// runRoot is the directory socket namespaces live in. Split from the namespace
-// itself so legacyRunDir can reproduce the pre-namespacing layout.
-func runRoot() string {
-	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
-		return dir
+// newRuntime is New in the environment env.
+func newRuntime(stateBase string, env runEnv) Runtime {
+	return Runtime{
+		runDir:       runDirFor(stateBase, env),
+		earlierDir:   earlierRunDir(stateBase, env),
+		inRuntimeDir: env.xdgRuntimeDir != "",
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return os.TempDir()
+}
+
+// runEnv is what the choice of a socket directory depends on.
+type runEnv struct {
+	goos          string
+	xdgRuntimeDir string
+	home          string // the user's home directory; empty when unknown
+	tempDir       string
+}
+
+// runDirFor is the socket directory of the daemon whose state lives in
+// stateBase:
+//
+//   - under XDG_RUNTIME_DIR when it is set (tmpfs: reboots garbage-collect
+//     stale sockets, per-user, short paths, and the directory the spec
+//     reserves for exactly this);
+//   - on macOS, which has no such directory, in stateBase itself, under
+//     ~/Library by default;
+//   - elsewhere under ~/.local/state.
+//
+// Outside stateBase the directory is namespaced by it. That is what makes
+// -home-dir mean the same thing for sockets as it already does for the session
+// store: two daemons with different home directories keep separate stores, so
+// they must keep separate socket namespaces or they collide on a target name
+// and each answers liveness probes for the other's sessions.
+func runDirFor(stateBase string, env runEnv) string {
+	if env.xdgRuntimeDir == "" && env.goos == "darwin" {
+		if abs, err := filepath.Abs(stateBase); err == nil {
+			stateBase = abs
+		}
+		return filepath.Join(stateBase, "run")
 	}
-	return filepath.Join(home, ".local", "state")
+	return namespacedRunDir(stateBase, env)
+}
+
+// earlierRunDir is the socket directory of the versions that named a socket
+// after its target, which was the namespaced one on every system. A session
+// one of them started still serves there, under that name, and sock finds it.
+func earlierRunDir(stateBase string, env runEnv) string {
+	return namespacedRunDir(stateBase, env)
+}
+
+// namespacedRunDir is the socket directory named by a digest of stateBase,
+// in XDG_RUNTIME_DIR, else ~/.local/state, else the temp dir.
+func namespacedRunDir(stateBase string, env runEnv) string {
+	var root string
+	switch {
+	case env.xdgRuntimeDir != "":
+		root = env.xdgRuntimeDir
+	case env.home != "":
+		root = filepath.Join(env.home, ".local", "state")
+	default:
+		root = env.tempDir
+	}
+	return filepath.Join(root, "homeshell-"+shortHash(stateBase))
 }
 
 // legacyRunDir reproduces, exactly, the un-namespaced socket directory used
@@ -121,12 +178,46 @@ func shortHash(s string) string {
 	if abs, err := filepath.Abs(s); err == nil {
 		s = abs
 	}
+	return digest12(s)
+}
+
+// digest12 is the first 12 hex chars of the SHA-256 of s.
+func digest12(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])[:12]
 }
 
+// socketName is the name of a target's socket file, less its extension: a
+// 12-hex-char digest, so that no target is too long for a socket path.
+func socketName(target string) string {
+	return digest12(target)
+}
+
+// sock is where target's bridge serves: the socket of this layout, unless a
+// bridge an earlier version started still listens at the one it was given.
 func (r Runtime) sock(target string) string {
-	return filepath.Join(r.runDir, target+".sock")
+	if earlier := r.earlierSock(target); earlier != "" && sbridge.Listening(earlier, listenTimeout) {
+		return earlier
+	}
+	return r.newSock(target)
+}
+
+// earlierSock is the socket file an earlier version's bridge left for target,
+// "" when there is none.
+func (r Runtime) earlierSock(target string) string {
+	if r.earlierDir == "" {
+		return ""
+	}
+	earlier := filepath.Join(r.earlierDir, target+".sock")
+	if _, err := os.Lstat(earlier); err != nil {
+		return ""
+	}
+	return earlier
+}
+
+// newSock is where a bridge started now serves target.
+func (r Runtime) newSock(target string) string {
+	return filepath.Join(r.runDir, socketName(target)+".sock")
 }
 
 // exitFile is where the bridge serving sock records how its agent exited.
@@ -219,11 +310,15 @@ func (r Runtime) Start(ctx context.Context, target, dir string, argv []string) e
 	}
 	// serve replaces a socket left by a bridge that died without cleanup and
 	// refuses one a live bridge serves, so it is not removed here.
-	sock := r.sock(target)
+	sock := r.newSock(target)
 	// The live bridge would also answer the readiness probe below, so refuse
-	// here or Start reports a launch that serve refused.
-	if r.probe(ctx, sock) == nil {
-		return fmt.Errorf("sbridge serve %q: socket %s is served by another running bridge", target, sock)
+	// here or Start reports a launch that serve refused. One an earlier
+	// version started listens elsewhere, and is as much a reason to refuse.
+	if served := r.sock(target); served != sock || r.probe(ctx, served) == nil {
+		return fmt.Errorf("sbridge serve %q: socket %s is served by another running bridge", target, served)
+	}
+	if dead := r.earlierSock(target); dead != "" {
+		_ = os.Remove(dead)
 	}
 	cmd, err := r.serveCommand(append([]string{"--sock", sock, "--exit-file", exitFile(sock), "--dir", dir, "--"}, argv...)...)
 	if err != nil {
@@ -258,7 +353,7 @@ func (r Runtime) Start(ctx context.Context, target, dir string, argv []string) e
 			if err == nil {
 				err = fmt.Errorf("exited before the socket became ready")
 			}
-			return fmt.Errorf("sbridge serve %q: %w: %s%s", target, err, stderr.Bytes(), describeExit(sock))
+			return fmt.Errorf("sbridge serve %q: %w: %s%s%s", target, err, stderr.Bytes(), describeExit(sock), r.bindAdvice(stderr.Bytes()))
 		case <-ctx.Done():
 			_ = cmd.Process.Kill()
 			return fmt.Errorf("sbridge serve %q: %w", target, ctx.Err())
@@ -276,6 +371,16 @@ func (r Runtime) Start(ctx context.Context, target, dir string, argv []string) e
 		}
 		time.Sleep(sbridgeReadyStep)
 	}
+}
+
+// bindAdvice says how to move the sockets when serve's account of its failure
+// is that it could not bind one, as on a filesystem without unix sockets. It
+// says nothing when XDG_RUNTIME_DIR already chose where they go.
+func (r Runtime) bindAdvice(stderr []byte) string {
+	if r.inRuntimeDir || !bytes.Contains(stderr, []byte(": bind: ")) {
+		return ""
+	}
+	return fmt.Sprintf(" (%s cannot hold the socket: set XDG_RUNTIME_DIR to a directory that can)", r.runDir)
 }
 
 // probe asks the socket for a dump, the readiness and liveness question both

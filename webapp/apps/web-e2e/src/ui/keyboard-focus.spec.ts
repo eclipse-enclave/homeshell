@@ -106,10 +106,11 @@ test('a focused project in the sidebar is marked apart from the selected one', a
 test('quick open to an empty project focuses its New workstream', async ({
   page,
   request,
+  mod,
 }) => {
   const name = await selectEmptyProject(page, request, 'hs-ui-kbd-focus-');
   await page.getByRole('button', { name: 'Settings' }).focus();
-  await page.keyboard.press('ControlOrMeta+P');
+  await page.keyboard.press(`${mod}+P`);
   await page.keyboard.type(name);
   await page.keyboard.press('Enter');
 

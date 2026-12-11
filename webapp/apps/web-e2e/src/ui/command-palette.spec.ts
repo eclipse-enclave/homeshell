@@ -10,9 +10,10 @@ import { selectProject, workstreamWithSessions } from './workstream-helpers';
 
 test('the command palette runs a command by its fuzzy name', async ({
   page,
+  mod,
 }) => {
   await loadApp(page);
-  await page.keyboard.press('ControlOrMeta+Shift+P');
+  await page.keyboard.press(`${mod}+Shift+P`);
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await expect(palette).toBeVisible();
 
@@ -152,6 +153,7 @@ test('picking Go to from the command palette switches it to quick open', async (
 test('quick open jumps to a workstream in another project', async ({
   page,
   request,
+  mod,
 }) => {
   const { workstreamName } = await workstreamWithSessions(
     request,
@@ -159,7 +161,7 @@ test('quick open jumps to a workstream in another project', async ({
     'quick-open',
   );
   await loadApp(page);
-  await page.keyboard.press('ControlOrMeta+P');
+  await page.keyboard.press(`${mod}+P`);
   const palette = page.getByRole('dialog', { name: 'Go to' });
   await palette.getByRole('combobox').fill(workstreamName);
   await expect(palette.getByRole('option').first()).toContainText(
@@ -174,9 +176,10 @@ test('quick open jumps to a workstream in another project', async ({
 
 test('a leading > switches between going somewhere and commands', async ({
   page,
+  mod,
 }) => {
   await loadApp(page);
-  await page.keyboard.press('ControlOrMeta+P');
+  await page.keyboard.press(`${mod}+P`);
   await expect(page.getByRole('dialog', { name: 'Go to' })).toBeVisible();
   // One box, whichever of the two the dialog is.
   const box = page.getByRole('dialog').getByRole('combobox');
@@ -196,11 +199,12 @@ test('a leading > switches between going somewhere and commands', async ({
 // Its own keys open it anew, whatever was typed into it.
 test('Ctrl/Cmd+P in the command palette opens Go to afresh', async ({
   page,
+  mod,
 }) => {
   await loadApp(page);
   await page.keyboard.press('F1');
   await page.keyboard.type('toggle');
-  await page.keyboard.press('ControlOrMeta+P');
+  await page.keyboard.press(`${mod}+P`);
 
   const goTo = page.getByRole('dialog', { name: 'Go to' });
   await expect(goTo).toBeVisible();
