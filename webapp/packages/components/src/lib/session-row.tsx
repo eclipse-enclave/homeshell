@@ -101,10 +101,11 @@ const STILL_ATTACHING = 'Still attaching the previous images';
 
 /**
  * What the row tells a user whose paste listed files but handed none over.
- * WebKitGTK, the Linux desktop app's webview, does this with every image.
+ * WebKitGTK, the Linux desktop app's webview, does this with image data, such
+ * as a screenshot, though it hands over a copied image file.
  */
 const PASTE_UNREADABLE =
-  "Pasting images doesn't work here: drop the image on the row or use Attach image";
+  'Only image files paste here: copy the file, drop it on the row, or use Attach image';
 
 /**
  * What a paste into the send box attaches: all its files when one is an image

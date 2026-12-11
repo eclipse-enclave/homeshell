@@ -2257,8 +2257,8 @@ describe('SessionRow: pasting and dropping images', () => {
     });
 
     it('says how else to attach when the clipboard lists files it does not hand over', () => {
-      // WebKitGTK, the Linux desktop app's webview: an image paste reports the
-      // type Files, but neither files nor items hold it.
+      // WebKitGTK, the Linux desktop app's webview: pasted image data, such as
+      // a screenshot, reports the type Files, but neither files nor items hold it.
       const { onAttachImage, onAttachError } = renderAttachable();
       const data = { ...clipboard([]), types: ['Files'] };
 
@@ -2267,7 +2267,7 @@ describe('SessionRow: pasting and dropping images', () => {
       expect(notPrevented).toBe(false);
       expect(onAttachImage).not.toHaveBeenCalled();
       expect(onAttachError).toHaveBeenCalledWith(
-        "Pasting images doesn't work here: drop the image on the row or use Attach image",
+        'Only image files paste here: copy the file, drop it on the row, or use Attach image',
       );
     });
 
