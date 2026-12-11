@@ -534,6 +534,9 @@ flowchart TD
   so and points to a copied image file, dropping it on the row, or the Attach image button, which
   work. Why: WebKitGTK reports pasted image data as type `Files` but hands the page no file, and has
   no `navigator.clipboard.read()` to fetch it instead; a copied file it does hand over.
+- On macOS, `desktop/internal/filepanel` gives the WKWebView a UI delegate that opens the file
+  chooser for a file input. Why: the webview holds that delegate weakly and `webview_go` keeps
+  no reference to its own, so without this a file input does nothing.
 - It is a separate Go module (`desktop/go.mod`). Why: the webview needs CGO, and the daemon stays
   CGO-free so it cross-compiles and self-updates as one static binary.
 
