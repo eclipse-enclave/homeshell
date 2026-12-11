@@ -156,7 +156,8 @@ What to test and at which level is in [AGENTS.md](../AGENTS.md#testing-requireme
 4. `check-dev-targets`: see [Dev-target gate](#dev-target-gate).
 5. `go test -tags=dev ./...` in `daemon`. The bridge integration test (`sbridge/bridgecli`) runs
    the real `bridge serve`, with the test binary itself as the bridge.
-6. `go test ./internal/...` in `desktop`, which needs no webview.
+6. `go test ./internal/...` in `desktop`. On macOS the `filepanel` test opens a WKWebView, so it
+   needs a logged-in GUI session; elsewhere these tests need no webview.
 7. `pnpm nx run-many -t test` in `webapp`: vitest for every project.
 
 Single tests:
