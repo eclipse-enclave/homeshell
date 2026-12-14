@@ -49,6 +49,16 @@ describe('SessionRow', () => {
   });
 
   // The UI's own Done (idle, unseen) is a live session, not an ended one.
+  it('titles the agent in full on hover while it is cut off', () => {
+    renderRow({ session: session('waiting') });
+    const agent = screen.getByText('Claude Code');
+    fireEvent.pointerEnter(agent);
+    expect(agent.hasAttribute('title')).toBe(false);
+    Object.defineProperty(agent, 'scrollWidth', { value: 500 });
+    fireEvent.pointerEnter(agent);
+    expect(agent.getAttribute('title')).toBe('Claude Code');
+  });
+
   it('shows an idle, unseen session as Done, still openable, with no Continue', () => {
     renderRow({
       session: session('idle'),

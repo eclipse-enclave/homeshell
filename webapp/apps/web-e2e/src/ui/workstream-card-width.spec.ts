@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 import { type Locator } from '@playwright/test';
 import { expect, test } from '../fixtures';
 import { loadApp } from './keyboard-helpers';
+import { box, overlaps } from './layout-helpers';
 import {
   openWorkstreamCard,
   selectProject,
@@ -9,23 +10,6 @@ import {
 } from './workstream-helpers';
 import { awaitRealWorkstream, createProject } from '../api/workstream-helpers';
 import { gitProject } from '../git-repo';
-
-async function box(locator: Locator) {
-  const bounds = await locator.boundingBox();
-  if (!bounds) throw new Error('element has no box');
-  return bounds;
-}
-
-type Box = Awaited<ReturnType<typeof box>>;
-
-function overlaps(a: Box, b: Box) {
-  return (
-    a.x < b.x + b.width &&
-    b.x < a.x + a.width &&
-    a.y < b.y + b.height &&
-    b.y < a.y + a.height
-  );
-}
 
 /** Asserts each action is whole on screen, and inside the card. */
 async function expectWhole(card: Locator, actions: Locator[]) {

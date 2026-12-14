@@ -788,7 +788,9 @@ export function SessionRow({
       <span {...titleProps} data-testid="session-title">
         {session.title}
       </span>
-      <span className={styles.agent}>{session.agent}</span>
+      <span className={styles.agent} {...titleWhenTruncated(session.agent)}>
+        {session.agent}
+      </span>
       {status}
     </>
   );
