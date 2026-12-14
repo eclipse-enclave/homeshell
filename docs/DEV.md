@@ -233,7 +233,9 @@ flowchart LR
 - `playwright.config.ts` clears `HOMESHELL_SETTINGS_FILE`, so every daemon of the run reads the
   `settings.json` in its own home rather than one the shell names.
 - Some specs start a daemon of their own on an ephemeral port: `src/isolated-daemon.ts` for
-  restarts, `src/enclave-helpers.ts` for Enclave sessions. The latter replaces the `enclave`
+  restarts and for a daemon with no projects, `src/enclave-helpers.ts` for Enclave sessions. A
+  `ui` spec reaches either kind through `browserServer` (`src/ui/browser-server.ts`), which
+  serves vite and that daemon's `/api` at one origin. The latter kind replaces the `enclave`
   CLI with a fixture script that keeps its state in the directory `HOMESHELL_ENCLAVE_FIXTURE`
   names, so no Docker is needed. Its seeded `settings.json` names a second fixture script as the
   custom terminal command; that one records its arguments in `terminal.json` in the fixture
