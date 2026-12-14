@@ -189,6 +189,9 @@ A spec presses the app's Ctrl/Cmd as `` `${mod}+K` `` with the `mod` fixture of 
 and checks the `mac` fixture for what else differs. Both follow the project's user agent, as the
 app's `isMac` does. Lint rejects `ControlOrMeta`, which follows the host instead.
 
+A shortcut of the browser itself, such as paste, follows the host and not the user agent: a spec
+picks its key from `process.platform`, as `session-attach-image.spec.ts` does.
+
 Playwright starts both servers itself:
 
 ```mermaid

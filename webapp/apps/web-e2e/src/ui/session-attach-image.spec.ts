@@ -20,6 +20,12 @@ const PNG = Buffer.from([
 ]);
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 
+/**
+ * Paste is the browser's own shortcut, not the app's, so it follows the OS the
+ * browser runs on and not the platform the project reports, as `mod` does.
+ */
+const PASTE = process.platform === 'darwin' ? 'Meta+V' : 'Control+V';
+
 type Picked = { name: string; mimeType: string; buffer: Buffer };
 const png = (name: string): Picked => ({
   name,
@@ -162,7 +168,6 @@ test('pasting an image with no text attaches it', async ({
   page,
   context,
   request,
-  mod,
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const card = await demoSessionRow(request, page);
@@ -170,7 +175,7 @@ test('pasting an image with no text attaches it', async ({
 
   await copyImage(page);
   await box.focus();
-  await page.keyboard.press(`${mod}+V`);
+  await page.keyboard.press(PASTE);
 
   await expect(card.getByRole('status')).toHaveText(/^Image attached: /);
   await expect(card.getByTestId('session-preview-full')).toContainText(
@@ -183,7 +188,6 @@ test('pasting text that comes with an image stays a text paste', async ({
   page,
   context,
   request,
-  mod,
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const card = await demoSessionRow(request, page);
@@ -191,7 +195,7 @@ test('pasting text that comes with an image stays a text paste', async ({
 
   await copyImage(page, 'copied from a page');
   await box.focus();
-  await page.keyboard.press(`${mod}+V`);
+  await page.keyboard.press(PASTE);
 
   await expect(box).toHaveValue('copied from a page');
   await expect(card.getByText(/Image attached/)).toHaveCount(0);
