@@ -4,6 +4,11 @@
   gap: 1rem;
   height: 100%;
   min-height: 0;
+  /* One centred column, as wide as the category list, the gap and the fields
+     (12rem + 1.25rem + 34rem): the buttons on its right edge then stay beside
+     the settings they act on, however wide the window is. */
+  max-width: 47.25rem;
+  margin-inline: auto;
 }
 
 .header {
