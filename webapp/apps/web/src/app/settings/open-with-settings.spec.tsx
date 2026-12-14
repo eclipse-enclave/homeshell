@@ -143,6 +143,24 @@ describe('OpenWithSettings', () => {
     );
   });
 
+  // The command sits on a line of its own below the row's other controls, so it
+  // comes last in the markup too: Tab reaches the controls in the order shown.
+  it('puts the command after the other controls of its row', async () => {
+    renderPanel([
+      { id: 'terminal', label: 'Terminal', command: '', inTerminal: true, fixed: true },
+      { id: 'e1', label: 'VS Code', command: 'code .', inTerminal: false },
+    ]);
+    const list = await screen.findByRole('list', { name: 'Open with entries' });
+    for (const row of within(list).getAllByRole('listitem')) {
+      const controls = Array.from(row.querySelectorAll('input, button')).map(
+        (control) => control.getAttribute('aria-label') ?? control.textContent
+      );
+      expect(controls[2]).toMatch(/^Label of entry/);
+      expect(controls[3]).toMatch(/in a terminal$/);
+      expect(controls.at(-1)).toMatch(/^Command of entry/);
+    }
+  });
+
   it('focuses the label of an added row', async () => {
     renderPanel([
       { id: 'terminal', label: 'Terminal', command: '', inTerminal: true, fixed: true },
