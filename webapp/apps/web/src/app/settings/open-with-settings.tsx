@@ -161,19 +161,6 @@ export function OpenWithSettings() {
                   aria-label={`Label of entry ${index + 1}`}
                 />
               </label>
-              <label className={styles.field}>
-                <span className={styles.fieldLabel}>Command</span>
-                <input
-                  className={styles.input}
-                  value={entry.command}
-                  onChange={(event) =>
-                    setDraft(patchEntry(index, { command: event.target.value }))
-                  }
-                  onBlur={() => commit(draft)}
-                  placeholder={entry.inTerminal ? SYSTEM_DEFAULT_PLACEHOLDER : 'vim .'}
-                  aria-label={`Command of entry ${index + 1}`}
-                />
-              </label>
               <label className={styles.terminalToggle}>
                 <input
                   type="checkbox"
@@ -216,6 +203,21 @@ export function OpenWithSettings() {
                   </Button>
                 )}
               </span>
+              {/* Last in the row, on a line of its own: a shell line needs the
+                  row's width, and focus reaches it in the order it is seen. */}
+              <label className={`${styles.field} ${styles.command}`}>
+                <span className={styles.fieldLabel}>Command</span>
+                <input
+                  className={styles.input}
+                  value={entry.command}
+                  onChange={(event) =>
+                    setDraft(patchEntry(index, { command: event.target.value }))
+                  }
+                  onBlur={() => commit(draft)}
+                  placeholder={entry.inTerminal ? SYSTEM_DEFAULT_PLACEHOLDER : 'vim .'}
+                  aria-label={`Command of entry ${index + 1}`}
+                />
+              </label>
             </li>
           ))}
         </ul>

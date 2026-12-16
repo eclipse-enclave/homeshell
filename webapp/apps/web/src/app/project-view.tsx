@@ -732,6 +732,7 @@ export function ProjectView({
         {/* No letter: D is an item's Delete, and once the last item is
             gone it would delete the project instead. */}
         <Button
+          className={styles.remove}
           icon={<TrashIcon size={16} />}
           onClick={handleRemove}
           disabled={blocked}

@@ -193,6 +193,10 @@ export interface IsolatedDaemon {
   dispose(): Promise<void>;
   /** An authenticated request against the running daemon. */
   api(path: string, init?: RequestInit): Promise<Response>;
+  /** The running daemon's origin, e.g. for `browserServer` in the ui specs. */
+  readonly url: string;
+  /** The running daemon's API token. */
+  readonly token: string;
 }
 
 /**
@@ -249,6 +253,14 @@ export function isolatedDaemon(
       state = undefined;
     },
     dispose,
+    get url() {
+      if (!state) throw new Error('the daemon is not running');
+      return `http://${state.address}`;
+    },
+    get token() {
+      if (!state) throw new Error('the daemon is not running');
+      return state.token;
+    },
     api(path, init = {}) {
       if (!state) throw new Error('the daemon is not running');
       return fetch(`http://${state.address}${path}`, {

@@ -6,8 +6,7 @@
  * monospace terminal text that only gets more readable with room. The 56rem cap
  * this used to carry left a third of a laptop screen empty.
  *
- * What does *not* want the whole width is a form, so the forms cap themselves
- * (see new-workstream-form.module.css) rather than being held back from here.
+ * The forms fill it too (see new-workstream-form.module.css).
  */
 .view {
   display: flex;
@@ -38,11 +37,23 @@
   display: flex;
   align-items: center;
   gap: 0.55rem;
+  min-width: 0;
 }
 
+/* A name too long for the header is cut off, so it never runs under the
+   Delete button; its tooltip reads it in full. */
 .name {
+  min-width: 0;
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 1.25rem;
+}
+
+/* The header's width comes out of the name, never out of its action. */
+.remove {
+  flex-shrink: 0;
 }
 
 .nameInput {

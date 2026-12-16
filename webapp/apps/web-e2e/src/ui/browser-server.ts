@@ -1,12 +1,10 @@
 import { createServer, request as proxyRequest } from 'node:http';
 import { webUrl } from '../e2e-env';
-import type { isolatedDaemon } from '../enclave-helpers';
 
 // Serve Vite and the isolated real daemon at one origin, including streaming SSE.
 // No provider responses or lifecycle endpoints are mocked in these UI tests.
-export async function browserServer(
-  daemon: Awaited<ReturnType<typeof isolatedDaemon>>,
-) {
+// `daemon` is either kind of isolated daemon: enclave-helpers' or isolated-daemon's.
+export async function browserServer(daemon: { url: string; token: string }) {
   const server = createServer((request, response) => {
     const target = new URL(
       request.url ?? '/',
