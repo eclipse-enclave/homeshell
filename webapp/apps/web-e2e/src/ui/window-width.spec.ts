@@ -94,30 +94,33 @@ test('an Open-with row gives the command a line of its own', async ({ page }) =>
     await expect(added.getByText('unsaved')).toBeVisible();
     const remove = added.getByRole('button', { name: /^Delete/ });
 
-    // Rows line up however they end, with the command under the label and as
-    // wide as the row's controls together (24rem at least).
     const controls = (row: Locator) =>
       boxes(label(row), terminal(row), command(row));
-    const [first, second] = await Promise.all([
-      controls(defaultRow),
-      controls(added),
-    ]);
-    first.forEach((control, i) => {
-      expect(near(control.x, second[i].x)).toBe(true);
-      expect(near(control.width, second[i].width)).toBe(true);
-    });
-    const [labelBox, , commandBox] = second;
-    expect(commandBox.width).toBeGreaterThanOrEqual(384);
-    expect(commandBox.y).toBeGreaterThanOrEqual(bottom(labelBox));
-    expect(near(commandBox.x, labelBox.x)).toBe(true);
     const [badgeBox, removeBox] = await boxes(badge, remove);
-    expect(near(right(badgeBox), right(commandBox))).toBe(true);
-    expect(near(right(removeBox), right(commandBox))).toBe(true);
+    const [, , wideCommand] = await controls(added);
+    // The command is as wide as the row's controls together (24rem at least),
+    // and the rows' trailing slots end where it does.
+    expect(wideCommand.width).toBeGreaterThanOrEqual(384);
+    expect(near(right(badgeBox), right(wideCommand))).toBe(true);
+    expect(near(right(removeBox), right(wideCommand))).toBe(true);
 
-    // At either width the command and the placeholder can be read whole; in
-    // a narrow window the row still holds all of its controls.
     for (const width of [1440, 480]) {
       await page.setViewportSize({ width, height: 800 });
+      // Rows line up however they end (the narrow window leaves the "unsaved"
+      // pill no slack to sit in), with the command under the label.
+      const [first, second] = await Promise.all([
+        controls(defaultRow),
+        controls(added),
+      ]);
+      first.forEach((control, i) => {
+        expect(near(control.x, second[i].x)).toBe(true);
+        expect(near(control.width, second[i].width)).toBe(true);
+      });
+      const [labelBox, , commandBox] = second;
+      expect(commandBox.y).toBeGreaterThanOrEqual(bottom(labelBox));
+      expect(near(commandBox.x, labelBox.x)).toBe(true);
+
+      // The command and the placeholder can be read whole.
       await expect(command(defaultRow)).toHaveAttribute(
         'placeholder',
         PLACEHOLDER,
@@ -125,6 +128,7 @@ test('an Open-with row gives the command a line of its own', async ({ page }) =>
       expect(await shows(command(defaultRow), PLACEHOLDER)).toBe(true);
       expect(await shows(command(added), COMMAND)).toBe(true);
     }
+    // In the narrow window the row still holds all of its controls.
     for (const [row, ...parts] of [
       [defaultRow, command(defaultRow), label(defaultRow), terminal(defaultRow), badge],
       [added, command(added), label(added), terminal(added), added.getByText('unsaved'), remove],

@@ -33,9 +33,10 @@
   align-items: center;
 }
 
-/* Wrapped anywhere: a path has few spaces to break at. */
+/* The path in full under its box, wrapped anywhere: a path has few spaces. */
 .fullPath {
   grid-column: 1 / -1;
+  align-self: stretch;
   font-size: 0.74rem;
   line-height: 1.35;
   color: var(--hs-text, #dbe4ee);
@@ -62,18 +63,6 @@
 .input {
   align-self: stretch;
   min-width: 0;
-}
-
-/* The path in full under its box, wrapped anywhere: a path has few spaces. */
-.fullPath {
-  align-self: stretch;
-  font-size: 0.74rem;
-  line-height: 1.35;
-  color: var(--hs-text, #dbe4ee);
-  overflow-wrap: anywhere;
-}
-
-.input {
   border: 1px solid var(--hs-border, #27313d);
   background: var(--hs-bg, #10151b);
   color: var(--hs-text, #dbe4ee);

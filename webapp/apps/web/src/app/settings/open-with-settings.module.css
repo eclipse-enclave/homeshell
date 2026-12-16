@@ -2,7 +2,8 @@
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
-  max-width: 34rem;
+  /* The settings page's field width (settings-view.module.css). */
+  max-width: var(--fields-width, 34rem);
   align-items: flex-start;
 }
 
@@ -29,10 +30,14 @@
   color: var(--hs-text-muted, #8494a7);
 }
 
+/* The list owns the columns and every row takes them over, so the rows'
+   controls line up even where one row's "unsaved" pill leaves no slack and
+   narrows Label. The tracks are the move buttons, Label, "in a terminal", a
+   slot that takes the slack (and the pill), and the trailing slot. */
 .entries {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
+  display: grid;
+  grid-template-columns: auto minmax(4rem, 9rem) auto minmax(min-content, 1fr) 5.5rem;
+  gap: 0.35rem 0.6rem;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -40,14 +45,12 @@
 }
 
 .entry {
-  /* Two lines: the short controls, then the command across the row. The tracks
-     are the move buttons, Label, "in a terminal", a slot that takes the slack
-     (and the "unsaved" pill), and the trailing slot. Only the slack varies, so
-     every row's controls line up. */
+  /* Two lines: the short controls, then the command across the row. */
+  grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: auto minmax(4rem, 9rem) auto minmax(min-content, 1fr) 5.5rem;
+  grid-template-columns: subgrid;
   align-items: end;
-  gap: 0.4rem 0.6rem;
+  row-gap: 0.4rem;
   padding: 0.4rem 0.5rem;
   border: 1px solid var(--hs-border, #27313d);
   border-radius: 6px;
