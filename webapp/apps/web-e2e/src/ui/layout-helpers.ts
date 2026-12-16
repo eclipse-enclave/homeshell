@@ -20,3 +20,32 @@ export function overlaps(a: Box, b: Box) {
     b.y < a.y + a.height
   );
 }
+
+export const right = (b: Box) => b.x + b.width;
+export const bottom = (b: Box) => b.y + b.height;
+
+/** Whether two numbers are the same but for a pixel of rounding. */
+export const near = (a: number, b: number) => Math.abs(a - b) <= 1;
+
+export function inside(inner: Box, outer: Box) {
+  return (
+    inner.x >= outer.x &&
+    right(inner) <= right(outer) &&
+    inner.y >= outer.y &&
+    bottom(inner) <= bottom(outer)
+  );
+}
+
+/** Whether the element's content is wider than the element shows. */
+export function overflows(locator: Locator) {
+  return locator.evaluate((element) => element.scrollWidth > element.clientWidth);
+}
+
+/** Whether the window, or the element given, scrolls sideways. */
+export function scrollsSideways(locator: Locator) {
+  return locator.evaluate((element) =>
+    [element, element.ownerDocument.documentElement].some(
+      (scroller) => scroller.scrollWidth > scroller.clientWidth,
+    ),
+  );
+}
