@@ -86,8 +86,22 @@ last time":
 
 | Key | Default | Effect |
 |---|---|---|
-| `sessions.defaultAgent` | `{value: "claude"}` | Stored; no client applies it |
+| `sessions.defaultAgent` | `{value: ""}` | Session option preselected in the New session form |
 | `sessions.previewLines` | `20` | Terminal lines an expanded session row shows, 1–24 |
+
+- `defaultAgent`: `<providerId>/<optionId>`, such as `enclave/theia-next`, one of the session
+  options [`GET /api/session-options`](API.md#sessions) lists. A bare option ID matches the first
+  provider that offers it. Settings lists them under each provider's name.
+- Empty follows a provider's own default, which for Eclipse Enclave is the `tool` key of its
+  config ([Eclipse Enclave](PROVIDERS.md#eclipse-enclave)), else the first option offered.
+  Settings lists it under Default, e.g. "Eclipse Enclave's default: Claude Code", or "First agent
+  offered". A value no provider offers in the workstream falls back the same way.
+- The form only preselects; the session starts when you press Start session. It says where a
+  preselected option came from. Switching to another provider selects that provider's own
+  default; switching back selects the preselected option again. Only the web UI applies the
+  setting.
+- A settings file older than `schemaVersion` 3 that stores `"claude"` loads as empty. Why:
+  `"claude"` was the shipped default, and nothing applied it.
 
 The agents themselves are configured in the [agent catalog](API.md#agent-catalog), edited with
 [`homeshell agent`](#agent).

@@ -32,6 +32,7 @@ import {
 } from '@homeshell/components';
 import {
   NOTE_ACTION_ID,
+  sessionOptionKey,
   type BusySession,
   type Capabilities,
   type Project,
@@ -357,8 +358,25 @@ export function ProjectView({
     const result = await createSession(project.id, workstreamId, data);
     if (isRefusal(result)) return result;
     focusWhenListed(result.id);
+    update((prev) => ({
+      ...prev,
+      sessions: {
+        ...prev.sessions,
+        defaultAgent: {
+          ...prev.sessions.defaultAgent,
+          lastUsed: sessionOptionKey(data.providerId, data.optionId),
+        },
+      },
+    }));
     return null;
   };
+
+  const defaultAgent = settings.sessions.defaultAgent;
+  const defaultSessionOption = resolveDefault(defaultAgent) || undefined;
+  const defaultSessionOptionNote =
+    defaultAgent.useLastUsed && defaultAgent.lastUsed !== undefined
+      ? 'Last used'
+      : 'Your default agent, from Settings';
 
   /**
    * Removes a workstream, never forcing on the first attempt: the daemon owns
@@ -673,6 +691,8 @@ export function ProjectView({
       onAttachError={setError}
       loadSessionOptions={() => fetchSessionSchemas(project.id, workstream.id)}
       onCreateSession={(data) => handleCreateSession(workstream.id, data)}
+      defaultSessionOption={defaultSessionOption}
+      defaultSessionOptionNote={defaultSessionOptionNote}
       onDelete={(opts) => handleDeleteWorkstream(workstream.id, opts)}
       onRename={(name) => handleRenameWorkstream(workstream.id, name)}
       onOpen={() => handleOpenWorkstream(workstream.id)}

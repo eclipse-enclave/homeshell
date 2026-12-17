@@ -270,6 +270,22 @@ type OptionSchemaProvider interface {
 	SessionSchema(ctx context.Context, ref WorkstreamRef, optionID string) (json.RawMessage, error)
 }
 
+// SessionOptionLister is a session provider that can name its session options
+// without a workstream and without building their forms, which can mean asking
+// each agent for its models. A provider without it is listed through
+// SessionSchemas with an empty WorkstreamRef.
+type SessionOptionLister interface {
+	SessionOptions(ctx context.Context) ([]SessionOption, error)
+}
+
+// SessionDefaulter is a session provider whose own configuration names a default
+// session option, such as Enclave's `tool` key. The ref is empty outside a
+// workstream. It returns "" when nothing is configured; the daemon passes on an ID
+// only when the provider offers it.
+type SessionDefaulter interface {
+	DefaultSessionOption(ctx context.Context, ref WorkstreamRef) string
+}
+
 // RestartFunc carries out a restart PrepareRestart accepted. It returns an error
 // for a restart that never took the session down — the old one could not be
 // stopped — and so left it as it was, with no failed start to show on it. One
@@ -444,17 +460,45 @@ type OpenResult struct {
 // must start the session as its schema default would: the daemon records a
 // session's config without the group members at their default.
 type SessionSchemaOption struct {
-	ID     string          `json:"id"`
-	Label  string          `json:"label"`
-	Schema json.RawMessage `json:"schema"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Extension marks an option the user installed from an extension, rather than
+	// one built into the provider; Origin names where it was installed from, when
+	// the provider knows (for Enclave, the repository given to `enclave tools add`).
+	Extension bool            `json:"extension,omitempty"`
+	Origin    string          `json:"origin,omitempty"`
+	Schema    json.RawMessage `json:"schema"`
 }
 
 // SessionProviderSchemas groups the session options a single provider offers.
 // The session-schemas endpoint returns one per available provider.
 type SessionProviderSchemas struct {
-	ProviderID string                `json:"providerId"`
-	Label      string                `json:"label"`
-	Options    []SessionSchemaOption `json:"options"`
+	ProviderID string `json:"providerId"`
+	Label      string `json:"label"`
+	// DefaultOptionID is the option the provider's own configuration names as its
+	// default (SessionDefaulter), when it is one of Options; empty for none.
+	DefaultOptionID string                `json:"defaultOptionId,omitempty"`
+	Options         []SessionSchemaOption `json:"options"`
+}
+
+// SessionOption is one session option a provider offers, named without its form.
+type SessionOption struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Extension and Origin are as in SessionSchemaOption.
+	Extension bool   `json:"extension,omitempty"`
+	Origin    string `json:"origin,omitempty"`
+}
+
+// SessionProviderOptions groups the session options a single provider offers
+// anywhere, for picking a default rather than creating a session. The
+// session-options endpoint returns one per available provider.
+type SessionProviderOptions struct {
+	ProviderID string `json:"providerId"`
+	Label      string `json:"label"`
+	// DefaultOptionID is as in SessionProviderSchemas, outside any project.
+	DefaultOptionID string          `json:"defaultOptionId,omitempty"`
+	Options         []SessionOption `json:"options"`
 }
 
 // CreateSessionRequest is a request to create a session in a workstream from a

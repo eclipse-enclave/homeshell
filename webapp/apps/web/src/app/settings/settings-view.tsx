@@ -19,10 +19,12 @@ import { DEFAULT_MAX_RECORDS } from '../logs/use-log-stream';
 import { useTheme, type Theme } from '../use-theme';
 import { OpenWithSettings } from './open-with-settings';
 import { TerminalSettings } from './terminal-settings';
+import {
+  defaultAgentLabel,
+  defaultAgentOptions,
+  useSessionOptions,
+} from './default-agent-options';
 import styles from './settings-view.module.css';
-
-/** Badge shown on fields the daemon does not yet honor. */
-const SUPPORTED = 'applies when supported';
 
 const THEME_OPTIONS: SelectOption[] = [
   { value: 'system', label: 'System' },
@@ -41,12 +43,6 @@ const STRATEGY_OPTIONS: SelectOption[] = [
   { value: 'in-place', label: 'In place' },
   { value: 'worktree', label: 'Worktree' },
   { value: 'copy', label: 'Folder: a copy of the project' },
-];
-
-const AGENT_OPTIONS: SelectOption[] = [
-  { value: 'claude', label: 'Claude Code' },
-  { value: 'codex', label: 'Codex' },
-  { value: 'gemini', label: 'Gemini' },
 ];
 
 const NOTIFICATION_STYLE_OPTIONS: SelectOption[] = [
@@ -174,6 +170,7 @@ export function SettingsView({
   const { settings, setSection, reset, saveError, loaded, ready } =
     useSettings();
   const { theme, setTheme } = useTheme();
+  const sessionGroups = useSessionOptions().value ?? [];
   const selected =
     CATEGORIES.find((c) => c.id === category) ?? CATEGORIES[0];
   const categoriesRef = useRef<HTMLElement>(null);
@@ -387,16 +384,20 @@ export function SettingsView({
         <DefaultableField
           field={settings.sessions.defaultAgent}
           onChange={(defaultAgent) => set('sessions', { defaultAgent })}
+          lastUsedLabel={(v) =>
+            v
+              ? `Remembering: ${defaultAgentLabel(sessionGroups, v) ?? v}`
+              : 'Nothing used yet.'
+          }
         >
           {({ value, onChange, disabled }) => (
             <Select
               label="Default agent"
               value={value}
-              options={AGENT_OPTIONS}
+              options={defaultAgentOptions(sessionGroups, value)}
               onChange={onChange}
               disabled={disabled}
-              badge={SUPPORTED}
-              hint="The agent picks its own model, so no default model is stored."
+              hint="Preselected when you start a session. The agent picks its own model, so no default model is stored."
             />
           )}
         </DefaultableField>

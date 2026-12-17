@@ -13,6 +13,9 @@ import (
 )
 
 func init() {
+	register("GET /api/session-options", func(d Deps) http.HandlerFunc {
+		return sessionOptionsHandler(d)
+	})
 	register("GET /api/projects/{projectId}/workstreams/{workstreamId}/session-schemas", func(d Deps) http.HandlerFunc {
 		return sessionSchemasHandler(d)
 	})
@@ -92,6 +95,20 @@ func sessionSchemasHandler(d Deps) http.HandlerFunc {
 			schemas = []provider.SessionProviderSchemas{}
 		}
 		writeJSON(w, http.StatusOK, schemas)
+	}
+}
+
+// sessionOptionsHandler returns the session options the available session
+// providers offer outside any workstream, for picking a default one.
+func sessionOptionsHandler(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		options := []provider.SessionProviderOptions{}
+		if d.Providers != nil {
+			if listed := d.Providers.SessionOptions(r.Context()); listed != nil {
+				options = listed
+			}
+		}
+		writeJSON(w, http.StatusOK, options)
 	}
 }
 

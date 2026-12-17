@@ -1,5 +1,10 @@
 import { type FormEvent, type Ref, useMemo, useRef, useState } from 'react';
-import type { SessionProviderSchemas } from '@homeshell/model';
+import {
+  initialSessionSelection,
+  providerSessionOption,
+  sessionOptionLabel,
+  type SessionProviderSchemas,
+} from '@homeshell/model';
 import { Button } from './button';
 import { MNEMONICS } from './mnemonic';
 import {
@@ -39,6 +44,14 @@ export interface NewSessionFormProps {
    * where it was, and Cancel stays live.
    */
   disabledReason?: string;
+  /**
+   * The session option to preselect, as the default-agent setting names it
+   * (`<providerId>/<optionId>` or a bare option ID). When it is not offered, the
+   * form preselects a provider's own default, else the first option.
+   */
+  defaultOption?: string;
+  /** Says where defaultOption comes from, shown while it is selected. */
+  defaultOptionNote?: string;
   /** Focuses the form again, e.g. when what opened it is asked for once more. */
   ref?: Ref<FormHandle>;
 }
@@ -56,17 +69,20 @@ export function NewSessionForm({
   onSubmit,
   onCancel,
   disabledReason,
+  defaultOption,
+  defaultOptionNote,
   ref,
 }: NewSessionFormProps) {
-  const [selectedProviderId, setSelectedProviderId] = useState(providers[0]?.providerId ?? '');
+  // Chosen once, as the form opens: the user may pick another option, and a later
+  // change of the setting must not undo that.
+  const [initial] = useState(() => initialSessionSelection(providers, defaultOption));
+  const [selectedProviderId, setSelectedProviderId] = useState(initial?.providerId ?? '');
   const selectedProvider = useMemo(
     () => providers.find((p) => p.providerId === selectedProviderId) ?? providers[0],
     [providers, selectedProviderId]
   );
 
-  const [selectedOptionId, setSelectedOptionId] = useState(
-    providers[0]?.options[0]?.id ?? ''
-  );
+  const [selectedOptionId, setSelectedOptionId] = useState(initial?.optionId ?? '');
   const selectedOption = useMemo(
     () =>
       selectedProvider?.options.find((o) => o.id === selectedOptionId) ??
@@ -75,7 +91,11 @@ export function NewSessionForm({
   );
 
   const [config, setConfig] = useState<Record<string, ConfigValue>>(() =>
-    defaultsOf(providers[0]?.options[0]?.schema)
+    defaultsOf(
+      providers
+        .find((p) => p.providerId === initial?.providerId)
+        ?.options.find((o) => o.id === initial?.optionId)?.schema
+    )
   );
   const { formRef, error, clearError, clearFieldError, submitting, submit } =
     useSchemaSubmit(config);
@@ -104,13 +124,29 @@ export function NewSessionForm({
 
   const fields = fieldsOf(selectedOption?.schema);
 
+  // Why the option is preselected, while it still is and a picker shows it.
+  const pickerShown = providers.length > 1 || (selectedProvider?.options.length ?? 0) > 1;
+  const stillInitial =
+    initial !== null &&
+    selectedProvider?.providerId === initial.providerId &&
+    selectedOption?.id === initial.optionId;
+  let preselectedNote: string | undefined;
+  if (pickerShown && stillInitial && initial.source === 'setting') {
+    preselectedNote = defaultOptionNote;
+  } else if (pickerShown && stillInitial && initial.source === 'provider') {
+    preselectedNote = `${selectedProvider?.label}'s default, from its config`;
+  }
+
   const selectProvider = (id: string) => {
     if (inert) return;
     setSelectedProviderId(id);
+    // Back on the provider it opened on, the form shows that option again (and why);
+    // on another, that provider's own default.
     const provider = providers.find((p) => p.providerId === id);
-    const firstOption = provider?.options[0];
-    setSelectedOptionId(firstOption?.id ?? '');
-    setConfig(defaultsOf(firstOption?.schema));
+    const optionId = provider ? providerSessionOption(provider, initial) : undefined;
+    const option = provider?.options.find((o) => o.id === optionId);
+    setSelectedOptionId(option?.id ?? '');
+    setConfig(defaultsOf(option?.schema));
     clearError();
   };
 
@@ -179,7 +215,7 @@ export function NewSessionForm({
         (selectedProvider.options.length <= PILL_MAX ? (
           <PillSelect
             label="Agent"
-            options={selectedProvider.options.map((o) => ({ value: o.id, label: o.label }))}
+            options={selectedProvider.options.map((o) => ({ value: o.id, label: sessionOptionLabel(o) }))}
             value={selectedOptionId}
             disabled={inert}
             onChange={selectOption}
@@ -196,12 +232,13 @@ export function NewSessionForm({
             >
               {selectedProvider.options.map((o) => (
                 <option key={o.id} value={o.id}>
-                  {o.label}
+                  {sessionOptionLabel(o)}
                 </option>
               ))}
             </select>
           </label>
         ))}
+      {preselectedNote && <p className={styles.hint}>{preselectedNote}</p>}
       {/* Keyed by the option, so another option's fields start afresh. */}
       {fields.map(({ key, prop, required }) => (
         <SchemaField

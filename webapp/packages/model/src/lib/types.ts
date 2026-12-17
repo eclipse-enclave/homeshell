@@ -408,6 +408,10 @@ export interface Capabilities {
 export interface SessionSchemaOption {
   id: string;
   label: string;
+  /** Installed from an extension rather than built into the provider. */
+  extension?: boolean;
+  /** Where an installed extension came from, such as the repository Enclave added it from. */
+  origin?: string;
   schema?: unknown;
 }
 
@@ -415,7 +419,28 @@ export interface SessionSchemaOption {
 export interface SessionProviderSchemas {
   providerId: string;
   label: string;
+  /** The option the provider's own config names as its default (Enclave's `tool`), if offered. */
+  defaultOptionId?: string;
   options: SessionSchemaOption[];
+}
+
+/** One session option a provider offers, named without its form. */
+export interface SessionOption {
+  id: string;
+  label: string;
+  /** Installed from an extension rather than built into the provider. */
+  extension?: boolean;
+  /** Where an installed extension came from, such as the repository Enclave added it from. */
+  origin?: string;
+}
+
+/** Groups the session options a provider offers anywhere, from the session-options endpoint. */
+export interface SessionProviderOptions {
+  providerId: string;
+  label: string;
+  /** As in SessionProviderSchemas, outside any project. */
+  defaultOptionId?: string;
+  options: SessionOption[];
 }
 
 /**

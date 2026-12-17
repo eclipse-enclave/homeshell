@@ -79,6 +79,30 @@ func TestSessionSchemasEndpoint(t *testing.T) {
 	}
 }
 
+// Session options name what can be picked as the default session option, with no
+// workstream to ask about and no forms.
+func TestSessionOptionsEndpoint(t *testing.T) {
+	h, _ := newProviderHandler(t)
+	rec := do(t, h, http.MethodGet, "/api/session-options", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"schema"`) {
+		t.Errorf("body = %s, want no schemas", rec.Body.String())
+	}
+	var groups []provider.SessionProviderOptions
+	if err := json.Unmarshal(rec.Body.Bytes(), &groups); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(groups) != 1 || groups[0].ProviderID != "fake" {
+		t.Fatalf("groups = %+v, want one entry for fake", groups)
+	}
+	if len(groups[0].Options) < 2 || groups[0].Options[0] != (provider.SessionOption{ID: "claude", Label: "Claude Code"}) ||
+		groups[0].Options[1].ID != "codex" {
+		t.Errorf("options = %+v, want Claude Code and codex first", groups[0].Options)
+	}
+}
+
 func TestCreateSessionEndpoint(t *testing.T) {
 	h, st := newProviderHandler(t)
 	ws := createTestWorkstream(t, h)

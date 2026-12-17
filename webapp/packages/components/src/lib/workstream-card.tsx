@@ -127,6 +127,10 @@ export interface WorkstreamCardProps {
   loadSessionOptions?: () => Promise<SessionProviderSchemas[]>;
   /** Creates a session from the chosen option; returns null on success. */
   onCreateSession?: (data: NewSessionData) => Promise<string | Refusal | null>;
+  /** The session option the New session form preselects (NewSessionForm's defaultOption). */
+  defaultSessionOption?: string;
+  /** Says where defaultSessionOption comes from (NewSessionForm's defaultOptionNote). */
+  defaultSessionOptionNote?: string;
   /** UI display-state override per session (e.g. the computed `done`). */
   displayStateFor?: (session: Session) => SessionState;
   /** How many terminal-tail lines an expanded session row shows. */
@@ -200,6 +204,8 @@ export function WorkstreamCard({
   skipConfirmation,
   loadSessionOptions,
   onCreateSession,
+  defaultSessionOption,
+  defaultSessionOptionNote,
   displayStateFor,
   previewLines,
   disabledReason,
@@ -786,6 +792,8 @@ export function WorkstreamCard({
             onSubmit={handleCreate}
             onCancel={cancelCreating}
             disabledReason={disabledReason}
+            defaultOption={defaultSessionOption}
+            defaultOptionNote={defaultSessionOptionNote}
           />
         ) : (
           <p className={styles.empty}>Loading session types…</p>

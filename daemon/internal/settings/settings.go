@@ -25,7 +25,7 @@ const fileName = "settings.json"
 
 // schemaVersion is bumped whenever the on-disk format changes in a way that
 // requires migration logic.
-const schemaVersion = 2
+const schemaVersion = 3
 
 // Defaultable is a setting that is either a fixed value or "remember the last
 // used value": when UseLastUsed is set and a LastUsed value is recorded, that
@@ -105,8 +105,10 @@ type WorkstreamsSettings struct {
 }
 
 type SessionsSettings struct {
-	// DefaultAgent is which agent a new session defaults to; the agent picks its
-	// own model, so no default model is stored.
+	// DefaultAgent is the session option a new session's form preselects, as
+	// "<providerId>/<optionId>" or a bare option ID; "" leaves it to the
+	// provider's own default (Enclave's `tool`), else the first option. The agent
+	// picks its own model, so no default model is stored.
 	DefaultAgent Defaultable[string] `json:"defaultAgent"`
 	// PreviewLines is how many terminal-tail lines an expanded session row shows,
 	// bounded by the daemon's captured screen (1..24).
@@ -226,7 +228,7 @@ func Defaults() Settings {
 			ConfirmRemove:   true,
 		},
 		Sessions: SessionsSettings{
-			DefaultAgent: Defaultable[string]{Value: "claude"},
+			DefaultAgent: Defaultable[string]{Value: ""},
 			PreviewLines: 20,
 		},
 		Providers: ProvidersSettings{
@@ -415,9 +417,9 @@ func Load(path string) (*Store, error) {
 	if err := json.Unmarshal(data, &disk); err != nil {
 		return nil, fmt.Errorf("parsing %s: %w", path, err)
 	}
-	if disk.SchemaVersion != 1 && disk.SchemaVersion != schemaVersion {
+	if disk.SchemaVersion < 1 || disk.SchemaVersion > schemaVersion {
 		return nil, fmt.Errorf(
-			"%s: unsupported schema version %d (expected 1 or %d); "+
+			"%s: unsupported schema version %d (expected 1 to %d); "+
 				"a future HomeShell version may have written this file",
 			path, disk.SchemaVersion, schemaVersion,
 		)
@@ -430,10 +432,15 @@ func Load(path string) (*Store, error) {
 			return nil, fmt.Errorf("parsing settings in %s: %w", path, err)
 		}
 	}
-	// Migrated in memory only: the next save writes v2, so a user who then
-	// explicitly chooses 5 seconds keeps that choice.
+	// Migrated in memory only: the next save writes the current version, so a user
+	// who then explicitly chooses 5 seconds keeps that choice.
 	if disk.SchemaVersion == 1 && cur.Providers.RefreshIntervalSec == 5 {
 		cur.Providers.RefreshIntervalSec = Defaults().Providers.RefreshIntervalSec
+	}
+	// Before v3 the default agent was stored as "claude" and never applied, so a
+	// stored "claude" is that untouched default: it becomes the new one.
+	if disk.SchemaVersion < 3 && cur.Sessions.DefaultAgent.Value == "claude" {
+		cur.Sessions.DefaultAgent.Value = Defaults().Sessions.DefaultAgent.Value
 	}
 	// Reads are normalized and validated too, so a hand-edited file cannot
 	// bypass the constraints PUT enforces. An invalid one logs and falls back to

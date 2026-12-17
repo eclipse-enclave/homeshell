@@ -703,3 +703,124 @@ describe('NewSessionForm with a group', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
+
+describe('NewSessionForm default session option', () => {
+  const checked = (group: string) =>
+    (screen.getByRole('radiogroup', { name: group }).querySelector('[aria-checked="true"]') as HTMLElement)
+      ?.textContent;
+
+  it('preselects the option the setting names, with its fields, and says why', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(null);
+    render(
+      <NewSessionForm
+        providers={[localProvider, enclaveProvider]}
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+        defaultOption="enclave/opencode"
+        defaultOptionNote="Last used"
+      />
+    );
+    expect(checked('Provider')).toBe('Eclipse Enclave');
+    expect(checked('Agent')).toBe('opencode');
+    expect(screen.getByRole('textbox', { name: /Model/ })).toBeTruthy();
+    expect(screen.getByText('Last used')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith({ providerId: 'enclave', optionId: 'opencode', config: {} })
+    );
+  });
+
+  it("preselects a provider's own default when the setting names nothing offered", () => {
+    render(
+      <NewSessionForm
+        providers={[localProvider, { ...enclaveProvider, defaultOptionId: 'theia' }]}
+        onSubmit={vi.fn().mockResolvedValue(null)}
+        onCancel={vi.fn()}
+        defaultOption="gemini"
+        defaultOptionNote="Your default agent, from Settings"
+      />
+    );
+    expect(checked('Agent')).toBe('theia');
+    expect(screen.getByText("Eclipse Enclave's default, from its config")).toBeTruthy();
+    expect(screen.queryByText('Your default agent, from Settings')).toBeNull();
+    // Another pick is the user's own: the note no longer applies.
+    fireEvent.click(screen.getByRole('radio', { name: 'claude' }));
+    expect(screen.queryByText("Eclipse Enclave's default, from its config")).toBeNull();
+  });
+
+  it('matches a bare option ID in the first provider offering it', () => {
+    render(
+      <NewSessionForm
+        providers={[multiOptionLocal, enclaveProvider]}
+        onSubmit={vi.fn().mockResolvedValue(null)}
+        onCancel={vi.fn()}
+        defaultOption="codex"
+      />
+    );
+    expect(checked('Provider')).toBe('Local System');
+    expect(checked('Agent')).toBe('Codex');
+  });
+
+  it('falls back to the first option without a note', () => {
+    render(
+      <NewSessionForm
+        providers={[multiOptionLocal]}
+        onSubmit={vi.fn().mockResolvedValue(null)}
+        onCancel={vi.fn()}
+        defaultOptionNote="Your default agent, from Settings"
+      />
+    );
+    expect(checked('Agent')).toBe('Claude Code');
+    expect(screen.queryByText('Your default agent, from Settings')).toBeNull();
+  });
+
+  // Regression: switching to another provider and back reset the agent to the first one.
+  it('restores the preselected option, and its note, when switching back to its provider', () => {
+    render(
+      <NewSessionForm
+        providers={[multiOptionLocal, { ...enclaveProvider, defaultOptionId: 'theia' }]}
+        onSubmit={vi.fn().mockResolvedValue(null)}
+        onCancel={vi.fn()}
+      />
+    );
+    expect(checked('Agent')).toBe('theia');
+    fireEvent.click(screen.getByRole('radio', { name: 'Local System' }));
+    expect(checked('Agent')).toBe('Claude Code');
+    fireEvent.click(screen.getByRole('radio', { name: 'Eclipse Enclave' }));
+    expect(checked('Agent')).toBe('theia');
+    expect(screen.getByText("Eclipse Enclave's default, from its config")).toBeTruthy();
+  });
+
+  it("switches to another provider on that provider's own default", () => {
+    render(
+      <NewSessionForm
+        providers={[multiOptionLocal, { ...enclaveProvider, defaultOptionId: 'theia' }]}
+        onSubmit={vi.fn().mockResolvedValue(null)}
+        onCancel={vi.fn()}
+        defaultOption="local/codex"
+      />
+    );
+    fireEvent.click(screen.getByRole('radio', { name: 'Eclipse Enclave' }));
+    expect(checked('Agent')).toBe('theia');
+  });
+
+  it('marks an agent installed from an extension', () => {
+    render(
+      <NewSessionForm
+        providers={[
+          {
+            ...enclaveProvider,
+            options: [
+              ...enclaveProvider.options,
+              { id: 'antigravity', label: 'Antigravity', extension: true, origin: 'acme/tools' },
+            ],
+          },
+        ]}
+        onSubmit={vi.fn().mockResolvedValue(null)}
+        onCancel={vi.fn()}
+        defaultOption="enclave/antigravity"
+      />
+    );
+    expect(checked('Agent')).toBe('Antigravity (acme/tools)');
+  });
+});
