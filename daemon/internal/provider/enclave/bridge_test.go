@@ -640,8 +640,9 @@ func TestChangeDetectorSamplesSharedDirectoryOnce(t *testing.T) {
 		t.Fatalf("dumps = %d; want one per target per tick", runtime.dumps)
 	}
 	for _, id := range []string{project.ID, "q"} {
-		if got := p.projectBridges(provider.ProjectRef{ID: id, Path: project.Path}, p.storeProjects()); len(got) != 1 || got[0].Session.ID != created.ID {
-			t.Fatalf("project %s: %+v", id, got)
+		got, err := p.DiscoverWatchedSessions(context.Background(), provider.ProjectRef{ID: id, Path: project.Path})
+		if err != nil || len(got) != 1 || got[0].Session.ID != created.ID {
+			t.Fatalf("project %s: %+v err=%v", id, got, err)
 		}
 	}
 }
