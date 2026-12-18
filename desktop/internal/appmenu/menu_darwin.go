@@ -24,6 +24,8 @@ import (
 
 var quitHandler func()
 
+var backgroundHandler Background
+
 //export appmenuQuit
 func appmenuQuit() {
 	if quitHandler != nil {
@@ -34,8 +36,9 @@ func appmenuQuit() {
 // Install replaces the application's menu bar with Standard(appName), with
 // Quit calling quit. It must run on the main thread once NSApp exists, which
 // webview.New guarantees.
-func Install(appName string, quit func()) {
+func Install(appName string, quit func(), background Background) {
 	quitHandler = quit
+	backgroundHandler = background
 	C.appmenuBegin()
 	for _, menu := range Standard(appName) {
 		title := C.CString(menu.Title)
@@ -62,6 +65,34 @@ func addItem(item Item) {
 		C.free(unsafe.Pointer(key))
 	}()
 	C.appmenuAddItem(title, action, key, C.ulong(item.Modifiers))
+}
+
+//export appmenuBackgroundState
+func appmenuBackgroundState() C.int {
+	if backgroundHandler.State == nil || backgroundHandler.Toggle == nil {
+		return C.int(BackgroundDisabled)
+	}
+	return C.int(backgroundHandler.State())
+}
+
+//export appmenuBackgroundToggle
+func appmenuBackgroundToggle() {
+	if backgroundHandler.State != nil && backgroundHandler.Toggle != nil {
+		backgroundHandler.Toggle()
+	}
+}
+
+// validateBackgroundItem asks AppKit's validation of the Run in Background
+// item, as opening the menu would, and reports what it shows.
+func validateBackgroundItem() (enabled, checked bool) {
+	var state C.bool
+	enabled = bool(C.appmenuValidateBackground(&state))
+	return enabled, bool(state)
+}
+
+// performBackgroundItem chooses the Run in Background item.
+func performBackgroundItem() {
+	C.appmenuPerformBackground()
 }
 
 // installedMenus reads the menu bar back out of AppKit.

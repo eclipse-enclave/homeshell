@@ -72,6 +72,8 @@ flowchart LR
     DESK -. "ensure-running" .-> CLI
     CLI -- "HTTP, bearer token" --> API
     CLI -. "reads daemon.json" .-> DSF[("daemon.json")]
+    CLI -. "service, kickstart" .-> LD["launchd<br/>(macOS launch agent)"]
+    LD -. "starts on demand" .-> Daemon
 
     API --> STORE
     PROV --> STORE
@@ -84,7 +86,8 @@ flowchart LR
     ATTACH --> CONT
 ```
 
-- **Daemon:** one per data directory, listening on loopback.
+- **Daemon:** one per data directory, listening on loopback. On macOS it may run as a
+  [launch agent](#launch-agent-macos), started by `launchd` instead of by a client.
 - **Clients:** short-lived CLI processes, browser tabs and the desktop window; none hold state.
 - **Session bridges** run detached from the daemon (`hostbridge` `detachFromDaemon`), so agents
   keep running across a daemon restart and the daemon re-finds them by socket path.
@@ -115,6 +118,39 @@ Entry point: `daemon/internal/cli/serve.go` `runServe`.
 Flags, environment variables and the data directory location are in
 [CONFIGURATION.md](CONFIGURATION.md); the endpoints in [API.md](API.md#endpoints).
 
+### Launch agent (macOS)
+
+`homeshell service install` (`cli/service.go`, `daemon/internal/launchagent`) makes `launchd` run
+the daemon as the launch agent `org.eclipse.homeshell.daemon`. Why: a daemon started by
+HomeShell.app shares the app's process coalition, so the Dock's "Stop Running in Background"
+ends it and every session bridge it started; a daemon `launchd` starts, and its bridges, are
+outside the app's reach.
+
+- **Starts on demand only.** The agent never starts at login (`RunAtLoad` false);
+  `ensure-running` starts it with `launchctl kickstart`.
+- **Restarts only after a crash.** `KeepAlive` is `{Crashed: true}`. A daemon that `launchd`
+  started and that finds the agent's label in `XPC_SERVICE_NAME`, which `launchd` sets, makes a
+  Go panic end in SIGABRT (`cli/serve.go` `crashTraceback`), which `launchd` counts as a crash.
+  Why not `GOTRACEBACK` in the agent's environment: the bridges, and every agent and Go program
+  they run, would inherit it. They inherit `XPC_SERVICE_NAME` too, which is why the daemon also
+  checks that `launchd` is its parent.
+  `homeshell stop` is a clean exit, so `launchd` leaves the daemon stopped.
+- **Bridges outlive it.** Stopping the agent (`service remove`, `launchctl bootout`) stops the
+  daemon only: `AbandonProcessGroup` is set and the bridges run in their own sessions anyway.
+- **One agent.** It runs one binary for one data directory and address, as recorded in its
+  property list. `ensure-running` uses it only for that data directory, resolved with the
+  `XDG_DATA_HOME` the agent records, and that address; any other request spawns a daemon as usual.
+- **Handover.** Installing stops a daemon already running for that data directory, as
+  `homeshell stop` does, and starts the agent's. Sessions started before stay in the app's
+  coalition until they end. Why: macOS cannot move a running process to another coalition.
+- **Fallback.** `ensure-running` warns and spawns the daemon directly when the agent's binary is
+  gone, when `launchd` refuses to load or start the agent (HomeShell turned off in Login Items,
+  say), or when `launchd` reports the agent's daemon not running soon after the kickstart.
+- **Reinstalling** keeps the environment variables already in the property list, and refuses a
+  binary run from App Translocation or a read-only volume, which would not be there later.
+
+Its file and environment are in [CONFIGURATION.md](CONFIGURATION.md#launch-agent-macos).
+
 ## CLI and the client boundary
 
 - Every verb is a peer in `daemon/internal/cli`; running the daemon is the explicit `serve` verb
@@ -125,8 +161,10 @@ Flags, environment variables and the data directory location are in
 - Lifecycle verbs (`status`, `stop`, `ensure-running`) start from discovery: "is a daemon
   running, and where?" cannot be answered over that daemon's own API. `cli/discover.go`
   classifies it as running, stale or none.
-- Only `ensure-running` starts a daemon (`cli/ensure.go` `ensureRunning`): it spawns a detached
-  `homeshell serve` logging to `daemon.log` and prints the URL to load. It refuses to spawn over
+- Only `ensure-running` starts a daemon (`cli/ensure.go` `ensureRunning`): it starts the
+  [launch agent](#launch-agent-macos) when one serves the requested data directory and address,
+  and otherwise spawns a detached `homeshell serve` logging to `daemon.log`, then prints the URL
+  to load. It refuses to spawn over
   a stale file whose PID is still alive. Why: the old process may still hold the port.
 
 ## State model
@@ -356,7 +394,7 @@ All files live in the data directory (`persist.DefaultDir`; [how it is chosen](C
 | `enclave-provider.json` | `provider/enclave` | Enclave and CLI sessions, containers, last titles, replacement marks |
 | `workstreams/` | core workstream provider | Managed copy and worktree directories (default location) |
 | `run/`, `enclave/run/` | `hostbridge` | [Session bridge](#session-bridge) sockets, on macOS |
-| `daemon.log` | `cli/spawn.go` | Output of a daemon started by `ensure-running` |
+| `daemon.log` | `cli/spawn.go` | Output of a daemon started by `ensure-running` or the launch agent |
 
 - **Persisted** are the facts the user created: IDs, names, paths, providers, strategies,
   branches, working directories, provider data. **Never persisted:** session, runtime and
@@ -521,6 +559,14 @@ flowchart TD
    its environment.
 3. Navigates to the returned loopback URL; failures render into the window.
 
+On macOS, before step 2, it asks once, in a sheet on the window, whether to run the daemon as a
+[launch agent](#launch-agent-macos) (`desktop/internal/launch` `PrepareService`,
+`desktop/internal/background`), installing it if the user agrees, and reinstalls an agent whose
+binary is gone, as after the app moves. It remembers that it asked in its user defaults. Both
+happen only when its environment names no data directory or address. Why: a development build
+pointed at another daemon must leave the user's agent alone. Why a sheet: a modal alert holds up
+the main thread, so the window would stay blank behind it.
+
 - It bundles no UI assets. Why: the daemon sets the auth cookie on the document it serves, so
   the webview authenticates exactly like a browser.
 - The daemon it starts is detached; closing the window leaves the daemon running.
@@ -549,6 +595,14 @@ shortcuts such as Cmd+Q and Cmd+C only through menu items.
 - Quit ends the webview's run loop rather than calling `exit()`, so the shell shuts down the same
   way as when its window closes. That holds for the menu item and for the quit Apple event, which
   the Dock menu, logout and AppleScript send.
+- **Run in Background** installs or removes the [launch agent](#launch-agent-macos) through
+  `homeshell service`, then reloads the window from the daemon that serves it next. It is checked
+  while the agent runs the app's daemon and disabled when the app uses another daemon. The menu
+  shows the state `service status` last reported (`launch.ServiceMenu`) and reads it again in the
+  background each time it opens, so a change made in a terminal shows on the next opening. Why
+  not read it as the menu opens: that would run three processes on the main thread. The first
+  read starts once the app's daemon is up, without holding up the window, and the item is
+  disabled until it finishes.
 - The menu bar and Dock take their name and icon from `HomeShell.app`
   ([Releases](DEV.md#releases)), so a bare `homeshell-desktop` shows neither.
 

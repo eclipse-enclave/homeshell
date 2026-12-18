@@ -189,6 +189,11 @@ workstream's note.
 The user-editable list of agents HomeShell can launch, with the settings each offers and the
 models it lists.
 
+**Launch agent**:
+On macOS, the `launchd` job that runs the daemon instead of HomeShell.app, so that sessions keep
+running when the app is quit or stopped from the Dock.
+_Avoid_: agent, service (an agent is what a session runs; `homeshell service` is the command)
+
 **Notification**:
 A fire-once alert the daemon raises when a session starts waiting for input or finishes its
 work. Never merged or replayed, unlike state.

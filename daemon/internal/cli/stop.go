@@ -87,19 +87,26 @@ func runStop(env Env, args []string) int {
 	}
 
 	// Running: signal the daemon to drain and exit, then wait for it to go.
-	if err := signalStop(st.PID); err != nil {
-		fmt.Fprintf(env.Stderr, "homeshell: signaling pid %d: %v\n", st.PID, err)
+	if err := stopDaemon(st.PID); err != nil {
+		fmt.Fprintf(env.Stderr, "homeshell: %v\n", err)
 		return 1
 	}
-	if !waitForExit(st.PID, stopExitTimeout) {
-		fmt.Fprintf(env.Stderr, "homeshell: daemon (pid %d) did not exit within the timeout\n", st.PID)
-		return 1
+	fmt.Fprintf(env.Stdout, "stopped daemon (pid %d)\n", st.PID)
+	return 0
+}
+
+// stopDaemon asks the daemon to shut down and waits for it to go.
+func stopDaemon(pid int) error {
+	if err := signalStop(pid); err != nil {
+		return fmt.Errorf("signaling pid %d: %w", pid, err)
+	}
+	if !waitForExit(pid, stopExitTimeout) {
+		return fmt.Errorf("daemon (pid %d) did not exit within the timeout", pid)
 	}
 	// A daemon that exits without draining leaves its state file behind, so
 	// clear a file that still names the daemon we just stopped.
-	removeStateIfOwnedBy(st.PID)
-	fmt.Fprintf(env.Stdout, "stopped daemon (pid %d)\n", st.PID)
-	return 0
+	removeStateIfOwnedBy(pid)
+	return nil
 }
 
 // removeStateIfOwnedBy deletes the state file when it still records pid. The PID

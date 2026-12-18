@@ -24,5 +24,7 @@ void appmenuInstall(void);
 char *appmenuDescribe(void);
 bool appmenuPerformKeyEquivalent(const char *key, unsigned long modifiers);
 bool appmenuDispatchQuitAppleEvent(void);
+bool appmenuValidateBackground(bool *checked);
+void appmenuPerformBackground(void);
 
 #endif

@@ -30,6 +30,27 @@ const (
 // function, so quitting ends the webview's run loop instead of calling exit().
 const QuitAction = "quit:"
 
+// BackgroundAction is the selector of the Run in Background item.
+// Like QuitAction it goes to a target of this package's, which asks
+// Install's Background for the item's state and calls its Toggle.
+const BackgroundAction = "toggleRunInBackground:"
+
+// BackgroundState is the state of the Run in Background item.
+type BackgroundState int
+
+const (
+	BackgroundDisabled BackgroundState = iota
+	BackgroundOff
+	BackgroundOn
+)
+
+// Background drives the Run in Background item. State is asked
+// each time the menu opens; an item without State or Toggle is disabled.
+type Background struct {
+	State  func() BackgroundState
+	Toggle func()
+}
+
 // Item is one menu item. Action is an Objective-C selector; every action but
 // QuitAction has a nil target, so AppKit sends it to the first responder that
 // implements it (the WKWebView for the Edit items, the window or the
@@ -57,6 +78,8 @@ func Standard(appName string) []Menu {
 	return []Menu{
 		{Title: appName, Items: []Item{
 			{Title: "About " + appName, Action: "orderFrontStandardAboutPanel:"},
+			separator,
+			{Title: "Run in Background", Action: BackgroundAction},
 			separator,
 			{Title: "Hide " + appName, Action: "hide:", Key: "h", Modifiers: Command},
 			{Title: "Hide Others", Action: "hideOtherApplications:", Key: "h", Modifiers: Command | Option},

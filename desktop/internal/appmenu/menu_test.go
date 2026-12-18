@@ -118,3 +118,17 @@ func TestStandardHasOneWindowsMenu(t *testing.T) {
 		t.Errorf("windows menus = %v, want [Window]", windowsMenus)
 	}
 }
+
+func TestStandardOffersRunInBackground(t *testing.T) {
+	items := Standard("HomeShell")[0].Items
+	if !items[1].Separator {
+		t.Errorf("item 1 = %+v, want the separator after About", items[1])
+	}
+	want := Item{Title: "Run in Background", Action: BackgroundAction}
+	if items[2] != want {
+		t.Errorf("item 2 = %+v, want %+v", items[2], want)
+	}
+	if !items[3].Separator {
+		t.Errorf("item 3 = %+v, want a separator", items[3])
+	}
+}
