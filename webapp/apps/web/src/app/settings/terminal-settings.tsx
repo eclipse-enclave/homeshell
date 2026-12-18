@@ -24,25 +24,34 @@ export interface TerminalSettingsProps {
 
 /**
  * The "Terminal" settings category: which emulator the daemon opens terminal
- * windows in. A custom choice stays local until its template is complete, so a
- * half-typed one is never sent to be rejected and rolled back.
+ * windows in, and with which of its profiles where it has any. A custom choice
+ * stays local until its template is complete, so a half-typed one is never
+ * sent to be rejected and rolled back.
  */
 export function TerminalSettings({ emulatorError, commandError }: TerminalSettingsProps) {
   const { settings, setSection } = useSettings();
   const { value: list, failed } = useTerminalEmulators();
   const emulators = list?.emulators ?? [];
   const noneAutomatic = list !== null && !list.automatic;
-  const { emulator, command } = settings.terminal;
+  const { emulator, command, profile } = settings.terminal;
 
-  const [draft, setDraft] = useState<TerminalChoice>({ emulator, command });
+  const [draft, setDraft] = useState<TerminalChoice>({
+    emulator,
+    command,
+    profile,
+  });
   // The daemon stores the template trimmed; echoing that back mid-typing must
   // not strip the space just typed.
   useEffect(
     () =>
       setDraft((d) =>
-        d.emulator === emulator && d.command.trim() === command ? d : { emulator, command }
+        d.emulator === emulator &&
+        d.command.trim() === command &&
+        d.profile === profile
+          ? d
+          : { emulator, command, profile }
       ),
-    [emulator, command]
+    [emulator, command, profile]
   );
 
   const updateDraft = (patch: Partial<TerminalChoice>) => {
@@ -72,6 +81,19 @@ export function TerminalSettings({ emulatorError, commandError }: TerminalSettin
     options.splice(1, 0, { value: draft.emulator, label: draft.emulator });
   }
 
+  // The emulator windows open in: the chosen one, or what Automatic resolves to.
+  const opened = emulators.find((e) =>
+    draft.emulator === AUTO ? e.label === list?.automatic : e.id === draft.emulator
+  );
+  const profiles = opened?.profiles ?? [];
+  const profileOptions: SelectOption[] = [
+    { value: '', label: 'Default profile' },
+    ...(draft.profile && !profiles.includes(draft.profile)
+      ? [{ value: draft.profile, label: `${draft.profile} (not found)` }]
+      : []),
+    ...profiles.map((name) => ({ value: name, label: name })),
+  ];
+
   return (
     <>
       <Select
@@ -91,6 +113,15 @@ export function TerminalSettings({ emulatorError, commandError }: TerminalSettin
             : undefined)
         }
       />
+      {opened && profiles.length > 0 && (
+        <Select
+          label="Profile"
+          value={draft.profile}
+          options={profileOptions}
+          onChange={(value) => updateDraft({ profile: value })}
+          hint={`Which of ${opened.label}'s profiles HomeShell's windows open with. A profile of their own can set them apart, and can keep their titles to what HomeShell names them.`}
+        />
+      )}
       {draft.emulator === CUSTOM && (
         <TextField
           label="Custom terminal command"

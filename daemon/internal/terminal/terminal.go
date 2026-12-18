@@ -3,15 +3,20 @@
 package terminal
 
 import (
+	"bytes"
 	"context"
+	"encoding/xml"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 
+	"github.com/eclipsesource/homeshell/daemon/internal/applescript"
 	"github.com/eclipsesource/homeshell/daemon/internal/procutil"
 )
 
@@ -28,6 +33,9 @@ type Preference struct {
 	// Command is the Custom template: a shell line in which CommandPlaceholder
 	// stands for the shell-quoted command to run.
 	Command string `json:"command"`
+	// Profile is the name of the profile windows open with, in an emulator
+	// that lists Profiles; "" is the emulator's own default.
+	Profile string `json:"profile"`
 }
 
 const (
@@ -46,6 +54,9 @@ type Emulator struct {
 	ID        string `json:"id"`
 	Label     string `json:"label"`
 	Installed bool   `json:"installed"`
+	// Profiles are the names a Preference.Profile can take; absent for an
+	// emulator whose windows cannot be given one.
+	Profiles []string `json:"profiles,omitempty"`
 }
 
 // EmulatorList is what clients offer for choosing an emulator: this platform's
@@ -64,8 +75,11 @@ type emulatorSpec struct {
 	label  string
 	locate func() (string, bool)
 	// argv is the full command that opens a window running cmd, given what
-	// locate found.
-	argv func(found string, cmd []string, title string) []string
+	// locate found. Only an emulator with profiles heeds profile.
+	argv func(found string, cmd []string, title, profile string) []string
+	// profiles lists the profiles a window can open with; nil for an emulator
+	// that takes none.
+	profiles func() []string
 }
 
 // onPath is an emulator installed as the executable id on PATH, which opens a
@@ -78,7 +92,7 @@ func onPath(id, label string, args func(cmd []string, title string) []string) em
 			found, err := exec.LookPath(id)
 			return found, err == nil
 		},
-		argv: func(found string, cmd []string, title string) []string {
+		argv: func(found string, cmd []string, title, _ string) []string {
 			return append([]string{found}, args(cmd, title)...)
 		},
 	}
@@ -163,10 +177,103 @@ var darwinEmulators = []emulatorSpec{
 		id:     "terminal",
 		label:  "Terminal",
 		locate: func() (string, bool) { return "", true },
-		argv: func(_ string, cmd []string, title string) []string {
-			return []string{"osascript", "-e", darwinScript(cmd, title)}
+		argv: func(_ string, cmd []string, title, profile string) []string {
+			return []string{"osascript", "-e", darwinScript(cmd, title, profile)}
 		},
+		profiles: func() []string { return terminalAppProfiles() },
 	},
+}
+
+// terminalAppProfiles lists Terminal.app's profiles by name, as its
+// preferences hold them; nil when they cannot be read. Read through
+// `defaults`, which does not start Terminal as asking the application would.
+var terminalAppProfiles = func() []string {
+	exported, err := exec.Command("defaults", "export", "com.apple.Terminal", "-").Output()
+	if err != nil {
+		return nil
+	}
+	return plistDictKeys(bytes.NewReader(exported), "Window Settings")
+}
+
+// plistDictKeys returns, sorted, the keys of the dictionary at key in the top
+// dictionary of an XML property list; nil when there is no such dictionary.
+func plistDictKeys(plist io.Reader, key string) []string {
+	decoder := xml.NewDecoder(plist)
+	if !enterElement(decoder, "plist") || !enterElement(decoder, "dict") {
+		return nil
+	}
+	for {
+		name, ok := nextPlistKey(decoder)
+		if !ok {
+			return nil
+		}
+		if name != key {
+			if !skipElement(decoder) {
+				return nil
+			}
+			continue
+		}
+		if !enterElement(decoder, "dict") {
+			return nil
+		}
+		var keys []string
+		for {
+			name, ok := nextPlistKey(decoder)
+			if !ok {
+				break
+			}
+			if !skipElement(decoder) {
+				return nil
+			}
+			keys = append(keys, name)
+		}
+		sort.Strings(keys)
+		return keys
+	}
+}
+
+// nextElement returns the next element that starts at the decoder's level,
+// false when the level ends first or the document does.
+func nextElement(decoder *xml.Decoder) (xml.StartElement, bool) {
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return xml.StartElement{}, false
+		}
+		switch element := token.(type) {
+		case xml.StartElement:
+			return element, true
+		case xml.EndElement:
+			return xml.StartElement{}, false
+		}
+	}
+}
+
+// enterElement moves the decoder into the next element, if it is a name.
+func enterElement(decoder *xml.Decoder, name string) bool {
+	element, ok := nextElement(decoder)
+	return ok && element.Name.Local == name
+}
+
+// skipElement moves the decoder past the next element.
+func skipElement(decoder *xml.Decoder) bool {
+	if _, ok := nextElement(decoder); !ok {
+		return false
+	}
+	return decoder.Skip() == nil
+}
+
+// nextPlistKey reads the next <key> of the dictionary the decoder is in.
+func nextPlistKey(decoder *xml.Decoder) (string, bool) {
+	element, ok := nextElement(decoder)
+	if !ok || element.Name.Local != "key" {
+		return "", false
+	}
+	var name string
+	if err := decoder.DecodeElement(&name, &element); err != nil {
+		return "", false
+	}
+	return name, true
 }
 
 // emulatorsFor is the emulator table of an operating system (a runtime.GOOS).
@@ -180,12 +287,20 @@ func emulatorsFor(goos string) []emulatorSpec {
 // Emulators lists the emulators this platform can open windows in, each marked
 // with whether it is installed on this host, and what Auto resolves to.
 func Emulators() EmulatorList {
-	table := emulatorsFor(runtime.GOOS)
-	automatic, _, _ := autoEmulator(runtime.GOOS)
+	return emulatorsOn(runtime.GOOS)
+}
+
+// emulatorsOn is Emulators for an operating system (a runtime.GOOS).
+func emulatorsOn(goos string) EmulatorList {
+	table := emulatorsFor(goos)
+	automatic, _, _ := autoEmulator(goos)
 	listed := make([]Emulator, len(table))
 	for i, candidate := range table {
 		_, installed := candidate.locate()
 		listed[i] = Emulator{ID: candidate.id, Label: candidate.label, Installed: installed}
+		if candidate.profiles != nil {
+			listed[i].Profiles = candidate.profiles()
+		}
 	}
 	return EmulatorList{Automatic: automatic.label, Emulators: listed}
 }
@@ -220,6 +335,21 @@ func NewOSLauncher(preference func() Preference) Launcher {
 	return OSLauncher{preference: preference}
 }
 
+// WindowTitle names a window by what it holds and where that sits: the parts run
+// from the most specific to the least, as in a session, its workstream, and their
+// project. An empty part is left out, and so is one that repeats the part before.
+func WindowTitle(parts ...string) string {
+	var named []string
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" || (len(named) > 0 && named[len(named)-1] == part) {
+			continue
+		}
+		named = append(named, part)
+	}
+	return strings.Join(named, " · ")
+}
+
 // Launch opens a new terminal window running cmd, titled where the emulator
 // supports it. Started detached: it does not wait for the command to finish.
 func (l OSLauncher) Launch(_ context.Context, cmd []string, title string) error {
@@ -238,7 +368,7 @@ func (l OSLauncher) Launch(_ context.Context, cmd []string, title string) error 
 func windowCommand(goos string, preference Preference, cmd []string, title string) ([]string, error) {
 	switch preference.Emulator {
 	case Auto:
-		return autoCommand(goos, cmd, title)
+		return autoCommand(goos, cmd, title, preference.Profile)
 	case Custom:
 		return customCommand(preference.Command, cmd), nil
 	}
@@ -251,7 +381,7 @@ func windowCommand(goos string, preference Preference, cmd []string, title strin
 	if !ok {
 		return nil, fmt.Errorf("the chosen terminal emulator, %s, is not installed", candidate.label)
 	}
-	return candidate.argv(found, cmd, title), nil
+	return candidate.argv(found, cmd, title, preference.Profile), nil
 }
 
 // customCommand runs template as a shell line with the shell-quoted cmd in place
@@ -261,7 +391,7 @@ func customCommand(template string, cmd []string) []string {
 }
 
 // autoCommand opens cmd in the emulator Auto resolves to (autoEmulator).
-func autoCommand(goos string, cmd []string, title string) ([]string, error) {
+func autoCommand(goos string, cmd []string, title, profile string) ([]string, error) {
 	candidate, found, ok := autoEmulator(goos)
 	if !ok {
 		table := emulatorsFor(goos)
@@ -271,7 +401,7 @@ func autoCommand(goos string, cmd []string, title string) ([]string, error) {
 		}
 		return nil, fmt.Errorf("no terminal emulator is installed; install one of %s, set $TERMINAL, or choose a custom command in Settings › Terminal", strings.Join(ids, ", "))
 	}
-	return candidate.argv(found, cmd, title), nil
+	return candidate.argv(found, cmd, title, profile), nil
 }
 
 // autoEmulator is the emulator Auto opens windows in on goos, and what locating
@@ -307,7 +437,7 @@ func terminalEnvEmulator() (emulatorSpec, string, bool) {
 	if candidate, ok := findEmulator(linuxEmulators, filepath.Base(name)); ok {
 		return candidate, path, true
 	}
-	return emulatorSpec{label: filepath.Base(name), argv: func(found string, cmd []string, _ string) []string {
+	return emulatorSpec{label: filepath.Base(name), argv: func(found string, cmd []string, _, _ string) []string {
 		return append([]string{found, "-e"}, cmd...)
 	}}, path, true
 }
@@ -414,26 +544,26 @@ const holdOnFailureTail = `status=$?; [ "$status" -eq 0 ] || ` + holdPrompt
 const holdPrompt = `{ printf '\n[exited %s] press enter to close' "$status"; read -r _; }`
 
 // darwinScript builds the AppleScript that opens a Terminal.app window running
-// cmd. Each arg is shell-quoted, then escaped for the `do script "..."` literal:
-// backslashes before double quotes, or the escaping would double up.
-func darwinScript(cmd []string, title string) string {
-	escaped := strings.ReplaceAll(shellJoin(cmd), `\`, `\\`)
-	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-	if title == "" {
-		return fmt.Sprintf(
-			`tell application "Terminal"
-	activate
-	do script "%s"
-end tell`, escaped)
+// cmd, titled and in the profile named, where either is given. Each arg is
+// shell-quoted, then the command is quoted for the script. The profile comes
+// before the title, which a profile's own would otherwise replace, and a
+// profile Terminal does not have leaves the window as it opened.
+func darwinScript(cmd []string, title, profile string) string {
+	var script strings.Builder
+	script.WriteString("tell application \"Terminal\"\n\tactivate\n")
+	if title == "" && profile == "" {
+		fmt.Fprintf(&script, "\tdo script %s\n", applescript.Quote(shellJoin(cmd)))
+	} else {
+		fmt.Fprintf(&script, "\tset newTab to do script %s\n", applescript.Quote(shellJoin(cmd)))
 	}
-	escTitle := strings.ReplaceAll(title, `\`, `\\`)
-	escTitle = strings.ReplaceAll(escTitle, `"`, `\"`)
-	return fmt.Sprintf(
-		`tell application "Terminal"
-	activate
-	set newTab to do script "%s"
-	set custom title of newTab to "%s"
-end tell`, escaped, escTitle)
+	if profile != "" {
+		fmt.Fprintf(&script, "\ttry\n\t\tset current settings of newTab to settings set %s\n\tend try\n", applescript.Quote(profile))
+	}
+	if title != "" {
+		fmt.Fprintf(&script, "\tset custom title of newTab to %s\n", applescript.Quote(title))
+	}
+	script.WriteString("end tell")
+	return script.String()
 }
 
 // shellQuote wraps s in single quotes for shell safety.

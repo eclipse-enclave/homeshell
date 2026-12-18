@@ -6,7 +6,7 @@
 //
 //	homeshell bridge serve  --sock PATH [--dir DIR] [--size COLSxROWS] [--term NAME]
 //	                        [--exit-file PATH] -- CMD [ARG...]
-//	homeshell bridge attach --sock PATH
+//	homeshell bridge attach --sock PATH [--place TEXT]
 //	homeshell bridge dump   --sock PATH
 //	homeshell bridge send   --sock PATH [--text STRING] [--enter]
 //	homeshell bridge stop   --sock PATH [--timeout DUR]
@@ -52,7 +52,7 @@ func usage() {
 	fmt.Fprint(os.Stderr, `usage:
   homeshell bridge serve  --sock PATH [--dir DIR] [--size COLSxROWS] [--term NAME]
                           [--exit-file PATH] -- CMD [ARG...]
-  homeshell bridge attach --sock PATH
+  homeshell bridge attach --sock PATH [--place TEXT]
   homeshell bridge dump   --sock PATH
   homeshell bridge send   --sock PATH [--text STRING] [--enter]
   homeshell bridge stop   --sock PATH [--timeout DUR]

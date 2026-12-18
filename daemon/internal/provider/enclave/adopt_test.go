@@ -631,7 +631,7 @@ func TestForegroundSessionOpensAShell(t *testing.T) {
 	p, _, bridge, project, ref := adoptedForeground(t)
 	launcher := &fakeLauncher{}
 	p.term = launcher
-	if _, err := p.Open(context.Background(), ref, "terminal"); err != nil {
+	if _, err := p.Open(context.Background(), ref, "terminal", provider.OpenOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	want := terminal.HoldOnStartupFailureIn(project.Path, "enclave", "exec", "--name", cliSessionName, "--tool", "codex", "--", "bash")
@@ -661,7 +661,7 @@ func TestForegroundIDESessionOpensTheIDE(t *testing.T) {
 	launcher := &fakeLauncher{}
 	p.term = launcher
 	ref := provider.SessionRef{ProjectID: project.ID, SessionID: container.Name}
-	result, err := p.Open(context.Background(), ref, "terminal")
+	result, err := p.Open(context.Background(), ref, "terminal", provider.OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -683,7 +683,7 @@ func TestForegroundSessionOpensNoShellWhileItRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer done()
-	if _, err := p.Open(context.Background(), ref, "terminal"); !errors.Is(err, provider.ErrSessionStopped) {
+	if _, err := p.Open(context.Background(), ref, "terminal", provider.OpenOptions{}); !errors.Is(err, provider.ErrSessionStopped) {
 		t.Errorf("error = %v, want ErrSessionStopped", err)
 	}
 	if len(launcher.launched) != 0 {

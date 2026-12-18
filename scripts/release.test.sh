@@ -139,9 +139,9 @@ else
   bad "stable notes link the release directory" "$notes"
 fi
 if [[ "$notes" == *"Open Anyway"* && "$notes" == *'`xattr -dr com.apple.quarantine'* ]]; then
-  ok "notes explain opening the unsigned app on current macOS"
+  ok "notes explain opening the app past Gatekeeper on current macOS"
 else
-  bad "notes explain opening the unsigned app on current macOS" "$notes"
+  bad "notes explain opening the app past Gatekeeper on current macOS" "$notes"
 fi
 
 echo

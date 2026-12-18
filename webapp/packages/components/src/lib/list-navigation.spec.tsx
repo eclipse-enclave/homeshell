@@ -203,9 +203,21 @@ describe('the list keys', () => {
     expect(listItemKeyShortcuts('card', false)).toBe(
       'Enter F2 Delete Shift+F10',
     );
-    expect(listItemKeyShortcuts('session', true)).toBe(
-      'ArrowRight ArrowLeft Enter F2 Delete Meta+Backspace Shift+F10',
+    expect(listItemKeyShortcuts('session', false)).toBe(
+      'ArrowRight ArrowLeft Enter F2 Delete Shift+F10',
     );
+    expect(listItemKeyShortcuts('session', true)).toBe(
+      'ArrowRight ArrowLeft Enter F2 Meta+O Meta+ArrowDown Delete Meta+Backspace Shift+F10',
+    );
+  });
+
+  // On a Mac Return renames, as in Finder, so opening takes Cmd+O or Cmd+Down;
+  // an untracked worktree has nothing to rename, and Return still adds it.
+  it.each([
+    [false, 'Enter'],
+    [true, 'Meta+O Meta+ArrowDown Enter'],
+  ])('names the keys of an untracked worktree, on a Mac: %s', (mac, keys) => {
+    expect(listItemKeyShortcuts('worktree', mac)).toBe(keys);
   });
 
   it('describes every key of the list', () => {
@@ -214,6 +226,15 @@ describe('the list keys', () => {
     );
     expect(describeListKeys(true)).toContain(
       'Delete or Meta+Backspace: Delete the focused workstream or session.',
+    );
+    expect(describeListKeys(true)).toContain(
+      'Enter or F2: Rename the focused workstream or session.',
+    );
+    expect(describeListKeys(true)).toContain(
+      'Meta+O or Meta+ArrowDown: Open the focused workstream or session, continue an ended one, or add an untracked worktree.',
+    );
+    expect(describeListKeys(true)).toContain(
+      'Enter: Add the focused untracked worktree.',
     );
   });
 

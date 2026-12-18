@@ -233,8 +233,9 @@ func TestDialogCommandsWithoutStartDirectory(t *testing.T) {
 
 // Quoting is what keeps a path with a quote in it from becoming script syntax.
 func TestScriptQuotingEscapesUserPaths(t *testing.T) {
-	if got, want := appleString(`a"b\c`), `"a\"b\\c"`; got != want {
-		t.Errorf("appleString = %s, want %s", got, want)
+	script := darwinScript(`a"b\c`)
+	if want := `POSIX file "a\"b\\c"`; !strings.Contains(script, want) {
+		t.Errorf("script = %s, want it to contain %s", script, want)
 	}
 }
 

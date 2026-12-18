@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,12 +18,27 @@ import (
 	"github.com/eclipsesource/homeshell/daemon/internal/sbridge/sbridgetest"
 )
 
+func TestPlaceAttach(t *testing.T) {
+	attach := []string{"homeshell", "bridge", "attach", "--sock", "/run/s.sock"}
+	if got := PlaceAttach(attach, ""); !slices.Equal(got, attach) {
+		t.Errorf("PlaceAttach with no place = %q, want the command as it was", got)
+	}
+	want := []string{"homeshell", "bridge", "attach", "--sock", "/run/s.sock", "--place", "auth · homeshell"}
+	if got := PlaceAttach(attach, "auth · homeshell"); !slices.Equal(got, want) {
+		t.Errorf("PlaceAttach = %q, want %q", got, want)
+	}
+	if len(attach) != 5 {
+		t.Errorf("PlaceAttach changed the command it was given: %q", attach)
+	}
+}
+
 func TestDumpWireContract(t *testing.T) {
 	for _, tt := range []struct {
 		name, payload string
 		valid         bool
 	}{
 		{"signals", `{"screen":"output\n","osc_title":"title","osc_progress":"4;0"}`, true},
+		{"attached terminal", `{"screen":"","osc_title":"","osc_progress":null,"terminal_pid":4711}`, true},
 		{"capture failure is not a dead bridge", `{"error":"emulator failed","osc_progress":null}`, true},
 		{"empty screen", `{"screen":"","osc_title":"","osc_progress":null}`, true},
 		{"empty response", "", false},
@@ -44,6 +60,9 @@ func TestDumpWireContract(t *testing.T) {
 			}
 			if tt.name == "signals" && (snap.Screen != "output\n" || snap.OSCTitle != "title" || snap.OSCProgress == nil || *snap.OSCProgress != "4;0") {
 				t.Fatalf("signals=%+v", snap)
+			}
+			if (tt.name == "attached terminal") != (snap.TerminalPID == 4711) {
+				t.Fatalf("terminal_pid=%d", snap.TerminalPID)
 			}
 			if tt.name == "capture failure is not a dead bridge" && snap.Error != "emulator failed" {
 				t.Fatal(snap)

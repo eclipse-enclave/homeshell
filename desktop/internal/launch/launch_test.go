@@ -104,3 +104,43 @@ func TestResolveURLPassesTheEnvironmentThrough(t *testing.T) {
 		t.Errorf("Run args = %v, want them to carry the -home-dir from the environment", runner.args)
 	}
 }
+
+func TestOpenTerminalAsksTheDaemonOfTheEnvironment(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want []string
+	}{
+		{
+			name: "the default daemon",
+			want: []string{"session", "open", "s1", "-project", "p1", "-workstream", "w1"},
+		},
+		{
+			name: "the daemon the environment names",
+			env:  map[string]string{homeDirEnv: "/data", addrEnv: "127.0.0.1:9000"},
+			want: []string{
+				"session", "open", "s1", "-project", "p1", "-workstream", "w1",
+				"-home-dir", "/data", "-addr", "127.0.0.1:9000",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := openTerminalArgs(func(key string) string { return tt.env[key] }, "p1", "w1", "s1")
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("openTerminalArgs = %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	runner := &fakeRunner{}
+	if err := OpenTerminal(runner, "p1", "w1", "s1"); err != nil {
+		t.Errorf("OpenTerminal: %v", err)
+	}
+	if len(runner.args) < 3 || !slices.Equal(runner.args[:3], []string{"session", "open", "s1"}) {
+		t.Errorf("OpenTerminal ran %q, want session open s1", runner.args)
+	}
+	if err := OpenTerminal(&fakeRunner{err: errors.New("no terminal")}, "p1", "w1", "s1"); err == nil {
+		t.Error("OpenTerminal hid the daemon's refusal")
+	}
+}

@@ -13,7 +13,7 @@ import {
 let puts: Settings[] = [];
 
 function renderPanel(
-  terminal: Settings['terminal'] = { emulator: 'auto', command: '' },
+  terminal: Partial<Settings['terminal']> = { emulator: 'auto', command: '' },
   {
     listed = true,
     emulators = TERMINAL_EMULATORS,
@@ -118,7 +118,11 @@ describe('TerminalSettings', () => {
     await screen.findByRole('option', { name: 'Ghostty' });
     fireEvent.change(emulatorSelect(), { target: { value: 'ghostty' } });
     await waitFor(() =>
-      expect(puts.at(-1)?.terminal).toEqual({ emulator: 'ghostty', command: '' })
+      expect(puts.at(-1)?.terminal).toEqual({
+        emulator: 'ghostty',
+        command: '',
+        profile: '',
+      })
     );
   });
 
@@ -143,6 +147,7 @@ describe('TerminalSettings', () => {
       expect(puts.at(-1)?.terminal).toEqual({
         emulator: 'custom',
         command: 'foot -e {command}',
+        profile: '',
       })
     );
     expect(puts.every((body) => body.terminal.command.includes('{command}'))).toBe(true);
@@ -172,7 +177,11 @@ describe('TerminalSettings', () => {
     fireEvent.change(field, { target: { value: '' } });
     fireEvent.change(emulatorSelect(), { target: { value: 'auto' } });
     await waitFor(() =>
-      expect(puts.at(-1)?.terminal).toEqual({ emulator: 'auto', command: '' })
+      expect(puts.at(-1)?.terminal).toEqual({
+        emulator: 'auto',
+        command: '',
+        profile: '',
+      })
     );
   });
 
@@ -180,5 +189,85 @@ describe('TerminalSettings', () => {
     renderPanel({ emulator: 'ghostty', command: 'foot -e {command}' });
     await screen.findByRole('option', { name: 'Ghostty' });
     expect(screen.queryByLabelText('Custom terminal command')).toBeNull();
+  });
+
+  describe('with an emulator that has profiles', () => {
+    const WITH_PROFILES: TerminalEmulatorList = {
+      automatic: 'Terminal',
+      emulators: [
+        {
+          id: 'terminal',
+          label: 'Terminal',
+          installed: true,
+          profiles: ['Basic', 'HomeShell'],
+        },
+        { id: 'kitty', label: 'kitty', installed: true },
+      ],
+    };
+    const profileSelect = () =>
+      screen.getByLabelText('Profile') as HTMLSelectElement;
+    const profileOptions = () =>
+      Array.from(profileSelect().options).map((option) => option.textContent);
+
+    it.each(['auto', 'terminal'])(
+      'offers its profiles after its own default when %s is chosen',
+      async (emulator) => {
+        renderPanel({ emulator }, { emulators: WITH_PROFILES });
+        await screen.findByRole('option', { name: 'HomeShell' });
+        expect(profileOptions()).toEqual([
+          'Default profile',
+          'Basic',
+          'HomeShell',
+        ]);
+        expect(profileSelect().value).toBe('');
+      },
+    );
+
+    it('persists a chosen profile', async () => {
+      renderPanel(undefined, { emulators: WITH_PROFILES });
+      await screen.findByRole('option', { name: 'HomeShell' });
+      fireEvent.change(profileSelect(), { target: { value: 'HomeShell' } });
+      await waitFor(() =>
+        expect(puts.at(-1)?.terminal).toEqual({
+          emulator: 'auto',
+          command: '',
+          profile: 'HomeShell',
+        }),
+      );
+    });
+
+    it('shows a stored profile the emulator no longer has as missing', async () => {
+      renderPanel(
+        { emulator: 'auto', profile: 'Gone' },
+        { emulators: WITH_PROFILES },
+      );
+      await screen.findByRole('option', { name: 'Gone (not found)' });
+      expect(profileSelect().value).toBe('Gone');
+      expect(profileOptions()).toEqual([
+        'Default profile',
+        'Gone (not found)',
+        'Basic',
+        'HomeShell',
+      ]);
+    });
+
+    it.each(['kitty', 'custom'])(
+      'offers no profile when %s is chosen',
+      async (emulator) => {
+        renderPanel(
+          { emulator, command: 'foot -e {command}' },
+          { emulators: WITH_PROFILES },
+        );
+        await screen.findByRole('option', { name: 'kitty' });
+        await waitFor(() => expect(emulatorSelect().value).toBe(emulator));
+        expect(screen.queryByLabelText('Profile')).toBeNull();
+      },
+    );
+  });
+
+  it('offers no profile for emulators that list none', async () => {
+    renderPanel();
+    await screen.findByRole('option', { name: 'Ghostty' });
+    expect(screen.queryByLabelText('Profile')).toBeNull();
   });
 });

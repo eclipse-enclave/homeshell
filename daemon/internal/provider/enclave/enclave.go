@@ -375,7 +375,7 @@ func (p *Provider) projectPath(projectID string) (string, bool) {
 
 // Open launches a terminal window attached to the container, or for an IDE
 // profile's session the host IDE on it (ide.go).
-func (p *Provider) Open(ctx context.Context, ref provider.SessionRef, mode string) (provider.OpenResult, error) {
+func (p *Provider) Open(ctx context.Context, ref provider.SessionRef, mode string, opts provider.OpenOptions) (provider.OpenResult, error) {
 	if mode != "terminal" {
 		return provider.OpenResult{}, fmt.Errorf("unsupported open mode %q", mode)
 	}
@@ -386,7 +386,7 @@ func (p *Provider) Open(ctx context.Context, ref provider.SessionRef, mode strin
 	if errors.Is(err, provider.ErrCapabilityUnsupported) && record.takeOver() {
 		// Nothing of a session in the user's terminal can be attached; a shell in its container is what opens. Not
 		// while it restarts: its container is being stopped and run again.
-		return p.OpenShell(ctx, ref)
+		return p.OpenShell(ctx, ref, opts)
 	}
 	if err != nil {
 		return provider.OpenResult{}, err
@@ -396,12 +396,18 @@ func (p *Provider) Open(ctx context.Context, ref provider.SessionRef, mode strin
 	}
 	// A missing host socket cannot be attached to; let Watch recover it. Other
 	// uncertain captures need not prevent opening a potentially live bridge.
-	if _, err := p.captureSnapshot(ctx, record.target()); errors.Is(err, sbridge.ErrNotServing) {
+	snapshot, err := p.captureSnapshot(ctx, record.target())
+	if errors.Is(err, sbridge.ErrNotServing) {
 		return provider.OpenResult{}, fmt.Errorf("cannot open enclave terminal: %w", err)
 	}
-	cmd := terminal.HoldOnFailure(p.bridges.runtime.AttachCommand(record.target())...)
-	if err := p.term.Launch(context.Background(), cmd, ref.SessionID); err != nil {
-		return provider.OpenResult{}, fmt.Errorf("open terminal: %w", err)
+	// A session takes one terminal, so a second window would disconnect the
+	// first.
+	if err != nil || !terminal.Raise(ctx, p.term, snapshot.TerminalPID) {
+		attach := sbridge.PlaceAttach(p.bridges.runtime.AttachCommand(record.target()), opts.Window.Place)
+		cmd := terminal.HoldOnFailure(attach...)
+		if err := p.term.Launch(context.Background(), cmd, opts.Window.TitleOr(ref.SessionID)); err != nil {
+			return provider.OpenResult{}, fmt.Errorf("open terminal: %w", err)
+		}
 	}
 	return provider.OpenResult{Mode: "terminal", Data: marshalJSON(map[string]string{"status": "launched"})}, nil
 }
@@ -412,7 +418,7 @@ func (p *Provider) Open(ctx context.Context, ref provider.SessionRef, mode strin
 // which covers a tool's unnamed default container. `enclave shell` would build a
 // new container. An ended session yields ErrNoShellEnvironment. An exec that fails once the window is
 // up holds the window open on its error; a shell the user exits does not.
-func (p *Provider) OpenShell(ctx context.Context, ref provider.SessionRef) (provider.OpenResult, error) {
+func (p *Provider) OpenShell(ctx context.Context, ref provider.SessionRef, opts provider.OpenOptions) (provider.OpenResult, error) {
 	record, ok := p.bridgeRecordFor(ref.SessionID)
 	if !ok {
 		return provider.OpenResult{}, provider.ErrNoShellEnvironment
@@ -423,7 +429,8 @@ func (p *Provider) OpenShell(ctx context.Context, ref provider.SessionRef) (prov
 	}
 	args := append([]string{binaryName}, execPrefix(record.Container.Name, record.Container.Tool)...)
 	args = append(args, containerShell)
-	if err := p.term.Launch(ctx, terminal.HoldOnStartupFailureIn(record.Container.Directory, args...), ref.SessionID); err != nil {
+	launch := terminal.HoldOnStartupFailureIn(record.Container.Directory, args...)
+	if err := p.term.Launch(ctx, launch, opts.Window.TitleOr(ref.SessionID)); err != nil {
 		return provider.OpenResult{}, fmt.Errorf("open terminal: %w", err)
 	}
 	return provider.OpenResult{Mode: "terminal", Data: marshalJSON(map[string]string{

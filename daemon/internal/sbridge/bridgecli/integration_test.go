@@ -583,3 +583,52 @@ func TestAttachReplaysAndResetsTheBackgroundColour(t *testing.T) {
 		t.Errorf("attach output %q does not end with a background reset", got)
 	}
 }
+
+// A terminal attached with a place shows it after the agent's title: the one the
+// agent had already set, and each one it sets from then on.
+func TestAttachAddsThePlaceToTheAgentsTitles(t *testing.T) {
+	sock := filepath.Join(sockDir(t), "s.sock")
+	startServe(t, sock, nil, "sh", "-c",
+		`printf '\033]0;first\007ready\r\n'; read line; printf '\033]2;second\033\\done\r\n'; exec cat`)
+	waitFor(t, "agent output", func() bool { return strings.Contains(dumpSnapshot(t, sock).Screen, "ready") })
+
+	cmd := exec.Command(binPath, "bridge", "attach", "--sock", sock, "--place", "auth · homeshell")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var out []byte
+	buf := make([]byte, 4096)
+	readUntil := func(want string) {
+		t.Helper()
+		for !strings.Contains(string(out), want) {
+			n, err := stdout.Read(buf)
+			out = append(out, buf[:n]...)
+			if err != nil {
+				t.Fatalf("attach output ended before %q: %q, %v", want, out, err)
+			}
+		}
+	}
+	readUntil("ready")
+	if _, errb, code := run(t, "send", "--sock", sock, "--text", "go", "--enter"); code != 0 {
+		t.Fatalf("send exit %d: %s", code, errb)
+	}
+	readUntil("done")
+	if _, errb, code := run(t, "stop", "--sock", sock); code != 0 {
+		t.Fatalf("stop exit %d: %s", code, errb)
+	}
+	_, _ = io.ReadAll(stdout)
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	got := string(out)
+	if !strings.HasPrefix(got, "\x1b]0;first · auth · homeshell\x07") {
+		t.Errorf("attach output %q does not start with the title the agent had set, placed", got)
+	}
+	if !strings.Contains(got, "\x1b]2;second · auth · homeshell\x1b\\") {
+		t.Errorf("attach output %q does not place the title the agent set while attached", got)
+	}
+}

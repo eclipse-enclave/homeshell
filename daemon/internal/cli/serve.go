@@ -432,9 +432,14 @@ func run(ctx context.Context, env Env, flags serveFlags, logLevel *logging.Level
 		Opener:        opener.NewOSOpener(),
 		Notifications: notifyHub,
 		NotifyTester:  notifyTester,
-		ListenAddr:    listener.Addr().String(),
-		APIToken:      apiToken,
-		PublicBind:    publicBind,
+		Attend: func(ref provider.SessionRef) {
+			notifyMonitor.Attended(ctx, notify.SessionRef{
+				ProjectID: ref.ProjectID, WorkstreamID: ref.WorkstreamID, SessionID: ref.SessionID,
+			})
+		},
+		ListenAddr: listener.Addr().String(),
+		APIToken:   apiToken,
+		PublicBind: publicBind,
 	}))
 
 	go providers.Run(ctx)

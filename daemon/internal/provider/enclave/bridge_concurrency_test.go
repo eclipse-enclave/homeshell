@@ -591,11 +591,11 @@ func TestExplicitReadsNeverRecoverMissingBridge(t *testing.T) {
 					t.Fatalf("state=%+v err=%v", got, err)
 				}
 			case "open":
-				if _, err := p.Open(ctx, ref, "terminal"); err == nil {
+				if _, err := p.Open(ctx, ref, "terminal", provider.OpenOptions{}); err == nil {
 					t.Fatal("opened a missing host bridge")
 				}
 			case "shell":
-				_, _ = p.OpenShell(ctx, ref)
+				_, _ = p.OpenShell(ctx, ref, provider.OpenOptions{})
 			case "discover":
 				if _, err := p.DiscoverSessions(ctx, project); err != nil {
 					t.Fatal(err)

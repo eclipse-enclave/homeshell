@@ -80,6 +80,7 @@ The `dump` payload (`sbridge.Snapshot`):
 | `osc_title` | string | The last title set with OSC 0 or 2; empty once the agent sets an empty one |
 | `osc_progress` | string or null | The last OSC 9;4 progress as `state[;percent]`; null when none or cleared |
 | `error` | string, omitted when empty | Set when the emulator failed; `screen` and the title are then empty |
+| `terminal_pid` | number, omitted when none | The process attached as the terminal (see below) |
 
 - `screen` has one line per row, each ending in `\n`, with trailing spaces stripped and no colours or
   attributes. A wide rune (CJK, most emoji) is one rune standing for two cells.
@@ -87,6 +88,10 @@ The `dump` payload (`sbridge.Snapshot`):
   the last terminal that attached.
 - Agents set an empty title on exit, which empties `osc_title`.
 - An emulator `error` does not stop the agent; it keeps running.
+- `terminal_pid` is the peer of the attach connection, as the bridge's host numbers processes. It
+  is omitted while no terminal is attached, for a client that sent `0 0`, and where the system
+  does not name a socket's peer (it does on Linux and macOS). The daemon uses it to find the
+  window a session is already open in.
 
 ## Attach stream
 
@@ -106,6 +111,11 @@ Raw bytes both ways after `ok`: the agent's output down, keystrokes up.
   2 s).
 - `homeshell bridge attach` resets the terminal background (OSC 111) on exit
   when the stream set one.
+- `homeshell bridge attach --place TEXT` says in the terminal's title where the
+  session sits. It first sets the title the agent last set (`osc_title`, if
+  any), then passes on each OSC 0 or 2 title from the stream, in both cases
+  with ` · TEXT` after the agent's text. An empty title becomes `TEXT`. A
+  title longer than 1024 bytes passes unchanged.
 
 ## Terminal queries
 

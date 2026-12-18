@@ -27,7 +27,14 @@ import {
   TrashIcon,
 } from './icons';
 import { type ItemAction, runAction, useActionsMenu } from './item-actions';
-import { isDeleteKey, isModified } from './keys';
+import {
+  deleteKey,
+  isDeleteKey,
+  isModified,
+  isOpenKey,
+  isRenameKey,
+  renameKey,
+} from './keys';
 import { controlTabIndexFor, listItemKeyShortcuts } from './list-navigation';
 import { MenuButton } from './menu-button';
 import { assignMnemonics, MNEMONICS, mnemonicScope } from './mnemonic';
@@ -92,6 +99,8 @@ export interface WorkstreamCardProps {
   canPromptSession?: (session: Session) => boolean;
   /** Marks a session seen (clears its `done` overlay) when its row is clicked. */
   onSeenSession?: (sessionId: string) => void;
+  /** Says the user is looking at a session, whenever its row expands. */
+  onViewSession?: (sessionId: string) => void;
   /** Deletes the workstream. When omitted, no delete action is shown. */
   onDelete?: (opts: DeleteWorkstreamOptions) => void;
   /** Renames the workstream, resolving to null on success or an error message. */
@@ -142,8 +151,9 @@ export interface WorkstreamCardProps {
    * The workstream or session ID holding the list's single tab stop (roving
    * tabindex): that card or row gets tabIndex 0, every other one -1. Set, the
    * card and its rows become keyboard-navigable items — with the card focused,
-   * Enter opens the workstream, F2 renames it and Delete deletes it. Unset,
-   * neither is focusable itself.
+   * Enter opens the workstream, F2 renames it and Delete deletes it; on a Mac,
+   * Cmd+O or Cmd+Down opens it, Return or F2 renames it and Cmd+Backspace
+   * deletes it too. Unset, neither is focusable itself.
    */
   tabStopId?: string;
   /**
@@ -186,6 +196,7 @@ export function WorkstreamCard({
   onTakeOverSession,
   onRenameSession,
   onSeenSession,
+  onViewSession,
   onPromptSession,
   onSendKeySession,
   onAttachImageSession,
@@ -333,6 +344,7 @@ export function WorkstreamCard({
   const handleRenameKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
+      if (event.repeat) return;
       setReturnRenameFocus(true);
       commitRename();
     } else if (event.key === 'Escape') {
@@ -361,14 +373,14 @@ export function WorkstreamCard({
 
   // The one account of what the card offers: its buttons, its keys and its
   // actions menu all read it.
-  // F2 and Delete act on the card only where it can take focus.
+  // Its rename and delete keys act on the card only where it can take focus.
   const rename: ItemAction | undefined = canRename
     ? {
         id: 'rename',
         label: 'Rename',
         run: startRename,
         disabled: blocked,
-        shortcut: navigable ? 'f2' : undefined,
+        shortcut: navigable ? renameKey() : undefined,
       }
     : undefined;
   const deletion: ItemAction | undefined = onDelete
@@ -378,7 +390,7 @@ export function WorkstreamCard({
         run: requestDelete,
         disabled: blocked,
         destructive: true,
-        shortcut: navigable ? 'delete' : undefined,
+        shortcut: navigable ? deleteKey() : undefined,
       }
     : undefined;
   const runOpen = failed ? undefined : onOpen;
@@ -468,9 +480,13 @@ export function WorkstreamCard({
   const handleCardKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.target !== event.currentTarget) return;
     if (actionsMenu.openOn(event, headerRef.current)) return;
+    if (isOpenKey(event)) {
+      event.preventDefault();
+      if (!event.repeat) runAction(event, actions, 'open');
+      return;
+    }
     if (isModified(event) || event.repeat) return;
-    if (event.key === 'Enter') runAction(event, actions, 'open');
-    else if (event.key === 'F2') runAction(event, actions, 'rename');
+    if (isRenameKey(event)) runAction(event, actions, 'rename');
     else if (isDeleteKey(event)) runAction(event, actions, 'delete');
   };
 
@@ -492,7 +508,7 @@ export function WorkstreamCard({
     name: workstream.name,
     onRename: startRename,
     disabledReason,
-    f2: navigable,
+    renameKey: navigable ? renameKey() : undefined,
     className: styles.name,
   });
   const nameProps = canRename
@@ -540,6 +556,7 @@ export function WorkstreamCard({
             : undefined
         }
         onSeen={onSeenSession ? () => onSeenSession(session.id) : undefined}
+        onView={onViewSession ? () => onViewSession(session.id) : undefined}
         onPrompt={
           prompt && onPromptSession
             ? (text) => onPromptSession(session.id, text)
@@ -718,7 +735,7 @@ export function WorkstreamCard({
               disabled={deletion.disabled}
               tabIndex={controlTabIndex}
               mnemonic={MNEMONICS.delete}
-              shortcuts={navigable ? ['delete'] : undefined}
+              shortcuts={navigable ? [deleteKey()] : undefined}
               title={disabledReason ?? 'Delete this workstream'}
               onClick={deletion.run}
               aria-label={`Delete workstream ${workstream.name}`}

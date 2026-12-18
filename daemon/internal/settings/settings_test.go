@@ -602,3 +602,19 @@ func TestLoadFallsBackAnInvalidTerminalChoiceAlone(t *testing.T) {
 		})
 	}
 }
+
+func TestSetTrimsTheTerminalProfile(t *testing.T) {
+	store, err := Load(filepath.Join(t.TempDir(), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := Defaults()
+	next.Terminal.Profile = "  HomeShell "
+	stored, err := store.Set(next)
+	if err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if stored.Terminal.Profile != "HomeShell" {
+		t.Errorf("profile = %q; want it trimmed", stored.Terminal.Profile)
+	}
+}

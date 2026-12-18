@@ -160,6 +160,24 @@ type Notification struct {
 	Agent        string `json:"agent"`
 }
 
+// SessionRef names one session.
+type SessionRef struct {
+	ProjectID    string
+	WorkstreamID string
+	SessionID    string
+}
+
+// session is the session the notification is about, zero for none.
+func (n Notification) session() SessionRef {
+	return SessionRef{ProjectID: n.ProjectID, WorkstreamID: n.WorkstreamID, SessionID: n.SessionID}
+}
+
+// Withdrawer removes the notifications a channel showed about a session, when
+// the user has attended to it. Like Deliver, it must not block.
+type Withdrawer interface {
+	Withdraw(ctx context.Context, session SessionRef)
+}
+
 // Delivery shows a Notification on one channel (the browser Hub, the native
 // DesktopNotifier). It must not block: the Monitor calls it from its single
 // event loop, so a slow channel would back the store subscription up.
@@ -233,6 +251,13 @@ type sessionTrack struct {
 	// leftAt records when the session last left each live state, so a quick
 	// return to it can be recognised as a flap.
 	leftAt map[domain.SessionState]time.Time
+	// session names the session, for withdrawing its notifications.
+	session SessionRef
+	// withdrawAt is when to withdraw the session's notifications, set when it
+	// leaves waiting: a waiting agent resumes when someone answers it. The
+	// quiet period's delay lets a flap back to waiting, which notifies nothing,
+	// keep its notification. Zero when nothing is due.
+	withdrawAt time.Time
 }
 
 // stateSource is the slice of the store the Monitor needs: subscribe to change
@@ -275,6 +300,8 @@ func (m *Monitor) Run(ctx context.Context) {
 func (m *Monitor) runOnce(ctx context.Context) bool {
 	events, cancel := m.store.Subscribe()
 	defer cancel()
+	ticker := time.NewTicker(withdrawCheck)
+	defer ticker.Stop()
 
 	// Seed the baseline from the current snapshot: every session's state is
 	// recorded without notifying, so a session already waiting at start (e.g. a
@@ -285,6 +312,8 @@ func (m *Monitor) runOnce(ctx context.Context) bool {
 		select {
 		case <-ctx.Done():
 			return false
+		case <-ticker.C:
+			previous = m.tick(ctx, previous)
 		case event, ok := <-events:
 			if !ok {
 				return true
@@ -304,19 +333,65 @@ func (m *Monitor) process(ctx context.Context, data []byte, previous map[string]
 		key := session.key()
 		track, existed := previous[key]
 		if !existed {
-			next[key] = baselineTrack(session.state)
+			next[key] = baselineTrack(session)
 			continue
 		}
 		next[key] = m.observe(ctx, session, track)
 	}
-	return next
+	for key, track := range previous {
+		if _, present := next[key]; !present {
+			m.withdraw(ctx, track.session)
+			m.forget(track.session)
+		}
+	}
+	return m.tick(ctx, next)
+}
+
+// withdrawCheck is how often Run looks for withdrawals that have come due
+// while no store event arrived.
+var withdrawCheck = time.Second
+
+// tick withdraws the notifications of every session whose withdrawal is due,
+// and returns the tracks with those cleared.
+func (m *Monitor) tick(ctx context.Context, tracks map[string]sessionTrack) map[string]sessionTrack {
+	now := m.now()
+	for key, track := range tracks {
+		if !track.withdrawAt.IsZero() && !now.Before(track.withdrawAt) {
+			m.withdraw(ctx, track.session)
+			track.withdrawAt = time.Time{}
+			tracks[key] = track
+		}
+	}
+	return tracks
+}
+
+// Attended withdraws the notifications about a session the user has acted on.
+// The style does not matter: what an earlier style posted should still go.
+func (m *Monitor) Attended(ctx context.Context, session SessionRef) {
+	m.withdraw(ctx, session)
+}
+
+// withdraw asks the native channel, when it can, to remove its notifications
+// about session.
+func (m *Monitor) withdraw(ctx context.Context, session SessionRef) {
+	if withdrawer, ok := m.native.(Withdrawer); ok {
+		withdrawer.Withdraw(ctx, session)
+	}
+}
+
+// forget tells the native channel, when it keeps track of sessions, that one
+// is gone.
+func (m *Monitor) forget(session SessionRef) {
+	if forgetter, ok := m.native.(interface{ ForgetSession(SessionRef) }); ok {
+		forgetter.ForgetSession(session)
+	}
 }
 
 // baselineTrack is the track for a session seen for the first time.
-func baselineTrack(state domain.SessionState) sessionTrack {
-	track := sessionTrack{leftAt: map[domain.SessionState]time.Time{}}
-	if liveState(state) {
-		track.live = state
+func baselineTrack(session sessionInfo) sessionTrack {
+	track := sessionTrack{leftAt: map[domain.SessionState]time.Time{}, session: session.ref()}
+	if liveState(session.state) {
+		track.live = session.state
 	}
 	return track
 }
@@ -331,6 +406,9 @@ func (m *Monitor) observe(ctx context.Context, session sessionInfo, track sessio
 		// live state stands and the next real reading is judged against it.
 		return track
 	case !liveState(state):
+		if track.live == domain.SessionWaiting {
+			track.withdrawAt = m.now().Add(m.config().Quiet)
+		}
 		if track.live != "" {
 			track.leftAt[track.live] = m.now()
 		}
@@ -341,9 +419,15 @@ func (m *Monitor) observe(ctx context.Context, session sessionInfo, track sessio
 	if from != "" {
 		track.leftAt[from] = m.now()
 	}
+	switch {
+	case state == domain.SessionWaiting:
+		track.withdrawAt = time.Time{}
+	case from == domain.SessionWaiting:
+		track.withdrawAt = m.now().Add(m.config().Quiet)
+	}
 	track.live = state
 	if kind := notableTransition(from, state); kind != "" {
-		m.dispatch(ctx, session, kind, track.leftAt[state])
+		m.dispatch(ctx, session, kind, &track)
 	}
 	return track
 }
@@ -353,9 +437,10 @@ func (m *Monitor) observe(ctx context.Context, session sessionInfo, track sessio
 // sound. Three gates sit in front of delivery, all read live from the settings:
 // the style (none delivers nothing), the per-kind Notify flag (this kind is not
 // wanted), and the quiet period (the session is back in a state it left only
-// moments ago, at leftAt). A kind whose Sound flag is off is still delivered,
-// stamped silent.
-func (m *Monitor) dispatch(ctx context.Context, session sessionInfo, kind string, leftAt time.Time) {
+// moments ago). A kind whose Sound flag is off is still delivered, stamped
+// silent. A withdrawal still due for the session goes first, so that it cannot
+// take away the notification delivered here.
+func (m *Monitor) dispatch(ctx context.Context, session sessionInfo, kind string, track *sessionTrack) {
 	config := m.config()
 	if config.Style == settings.NotifyStyleNone || config.Style == "" {
 		return
@@ -363,10 +448,14 @@ func (m *Monitor) dispatch(ctx context.Context, session sessionInfo, kind string
 	if !config.rule(kind).Notify {
 		return
 	}
-	if m.flapped(leftAt, config.Quiet) {
+	if m.flapped(track.leftAt[session.state], config.Quiet) {
 		slog.Debug("notify: suppressed a return to a state the session just left",
 			"kind", kind, "session", session.sessionID, "quiet", config.Quiet)
 		return
+	}
+	if !track.withdrawAt.IsZero() {
+		track.withdrawAt = time.Time{}
+		m.withdraw(ctx, track.session)
 	}
 	notification := m.build(session, kind, config.soundFor(kind))
 	for _, channel := range channelsFor(config.Style) {
@@ -459,7 +548,7 @@ func (m *Monitor) sessionStates(data []byte) map[string]sessionTrack {
 	sessions := parseSessions(data)
 	tracks := make(map[string]sessionTrack, len(sessions))
 	for _, session := range sessions {
-		tracks[session.key()] = baselineTrack(session.state)
+		tracks[session.key()] = baselineTrack(session)
 	}
 	return tracks
 }
@@ -474,6 +563,11 @@ type sessionInfo struct {
 	sessionTitle   string
 	agent          string
 	state          domain.SessionState
+}
+
+// ref names the session.
+func (s sessionInfo) ref() SessionRef {
+	return SessionRef{ProjectID: s.projectID, WorkstreamID: s.workstreamID, SessionID: s.sessionID}
 }
 
 // key uniquely identifies a session across the project tree. The NUL separator

@@ -20,7 +20,11 @@ import { ShortcutsDialog } from './keyboard/shortcuts-dialog';
 import { usePendingFocus } from './keyboard/use-pending-focus';
 import { LogPane } from './logs/logs-view';
 import { offlineReason } from './offline-reason';
-import { DEFAULT_MAX_RECORDS, MIN_RECORDS, useLogStream } from './logs/use-log-stream';
+import {
+  DEFAULT_MAX_RECORDS,
+  MIN_RECORDS,
+  useLogStream,
+} from './logs/use-log-stream';
 import { ProjectView, type ProjectViewHandle } from './project-view';
 import { SettingsButton } from './settings-button';
 import { SettingsView } from './settings/settings-view';
@@ -29,7 +33,9 @@ import { useSettings } from './settings/use-settings';
 import { useDaemonConfig } from './use-daemon-config';
 import { useDaemonState } from './use-daemon-state';
 import { notificationDestination } from './notification-destination';
-import { useNotifications } from './use-notifications';
+import { type NotificationTarget, useNotifications } from './use-notifications';
+import { markSessionViewed } from './project-requests';
+import { useOpenedNotification } from './use-opened-notification';
 import { useProviders } from './use-providers';
 import { toggledTheme, useTheme } from './use-theme';
 import { useHashRoute } from './router/use-hash-route';
@@ -92,7 +98,7 @@ export function App() {
   const [logBufferSize, setLogBufferSize] = useState(loadLogBufferSize);
   const effectiveBufferSize = Math.max(
     MIN_RECORDS,
-    Math.round(logBufferSize) || DEFAULT_MAX_RECORDS
+    Math.round(logBufferSize) || DEFAULT_MAX_RECORDS,
   );
   const logStream = useLogStream(effectiveBufferSize);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -185,16 +191,25 @@ export function App() {
     focusInView({ itemId: itemId ?? firstWorkstreamId(projectId), expand });
   };
 
-  const openNotification = (id: string) => {
-    const toast = notifications.toasts.find((t) => t.id === id);
-    notifications.dismiss(id);
-    const destination =
-      toast?.target &&
-      notificationDestination(projects ?? [], toast.target, toast.kind);
+  const goToNotified = (target: NotificationTarget, kind?: string) => {
+    void markSessionViewed(
+      target.projectId,
+      target.workstreamId,
+      target.sessionId,
+    );
+    const destination = notificationDestination(projects ?? [], target, kind);
     if (destination) {
       goTo(destination.projectId, destination.itemId, destination.expand);
     }
   };
+
+  const openNotification = (id: string) => {
+    const toast = notifications.toasts.find((t) => t.id === id);
+    notifications.dismiss(id);
+    if (toast?.target) goToNotified(toast.target, toast.kind);
+  };
+
+  useOpenedNotification(({ target, kind }) => goToNotified(target, kind));
 
   const openPalette = (query: string) =>
     setPalette(({ seq }) => ({ query, seq: seq + 1 }));

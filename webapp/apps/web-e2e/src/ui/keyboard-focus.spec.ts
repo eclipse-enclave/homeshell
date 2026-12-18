@@ -82,25 +82,23 @@ test('an added project is selected and focused in the sidebar', async ({
   await expect(entry).toHaveAttribute('aria-current', 'true');
 });
 
-// Tab moves focus through the sidebar without selecting, so the two must differ.
-test('a focused project in the sidebar is marked apart from the selected one', async ({
+// The selection stays marked once focus has left the sidebar, so the two must differ.
+test('the selected project in the sidebar is marked apart while it has focus', async ({
   page,
   request,
 }) => {
-  const focused = await selectEmptyProject(page, request, 'hs-ui-kbd-focus-');
   const selected = await selectEmptyProject(page, request, 'hs-ui-kbd-focus-');
-  const entry = (name: string) =>
-    page
-      .getByRole('navigation', { name: 'Projects' })
-      .getByRole('button', { name: new RegExp(name) });
-  await expect(entry(selected)).toHaveAttribute('aria-current', 'true');
+  const entry = page
+    .getByRole('navigation', { name: 'Projects' })
+    .getByRole('button', { name: new RegExp(selected) });
+  await expect(entry).toHaveAttribute('aria-current', 'true');
+
+  await page.getByRole('button', { name: 'New workstream' }).focus();
+  await expect(entry).toHaveCSS('outline-style', 'none');
 
   await page.keyboard.press('Shift');
-  await entry(focused).focus();
-
-  await expect(entry(focused)).not.toHaveAttribute('aria-current', 'true');
-  await expect(entry(focused)).toHaveCSS('outline-style', 'solid');
-  await expect(entry(selected)).toHaveCSS('outline-style', 'none');
+  await entry.focus();
+  await expect(entry).toHaveCSS('outline-style', 'solid');
 });
 
 test('quick open to an empty project focuses its New workstream', async ({

@@ -2,6 +2,7 @@ package bridgecli
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/eclipsesource/homeshell/daemon/internal/sbridge"
 	"github.com/eclipsesource/homeshell/daemon/internal/sbridge/proto"
 
 	"golang.org/x/term"
@@ -29,12 +31,16 @@ const dialTimeout = 3 * time.Second
 // farewell line just before EOF) and the trailer stays cause-agnostic.
 // Attach exits 0 in all cases. Detaching = closing the terminal (or the
 // connection).
+//
+// With --place the terminal's title says where the session sits: the place
+// follows the title the agent has set, and each one it sets while attached.
 func cmdAttach(args []string) int {
 	fs := flag.NewFlagSet("attach", flag.ExitOnError)
 	sock := fs.String("sock", "", "unix socket of the running bridge (required)")
+	place := fs.String("place", "", "where the session sits, added to the titles the agent sets")
 	_ = fs.Parse(args)
 	if *sock == "" {
-		fmt.Fprintln(os.Stderr, "usage: homeshell bridge attach --sock PATH")
+		fmt.Fprintln(os.Stderr, "usage: homeshell bridge attach --sock PATH [--place TEXT]")
 		return 2
 	}
 
@@ -89,9 +95,18 @@ func cmdAttach(args []string) int {
 	// but keeps the output stream alive (no half-close).
 	go func() { _, _ = io.Copy(conn, os.Stdin) }()
 
-	// Output: bridge → terminal, raw, until the stream ends.
+	// Output: bridge → terminal, raw but for the titles, until the stream ends.
 	out := &bgWatcher{w: os.Stdout}
-	_, _ = io.Copy(out, conn)
+	if where := plainText(*place); where == "" {
+		_, _ = io.Copy(out, conn)
+	} else {
+		if title := currentTitle(*sock); title != "" {
+			_, _ = fmt.Fprintf(os.Stdout, "\x1b]0;%s\x07", placed(title, where))
+		}
+		titles := &titleWriter{w: out, place: where}
+		_, _ = io.Copy(titles, conn)
+		_ = titles.Flush()
+	}
 	if out.set {
 		// The agent's own reset, if any, went to the bridge's PTY, not here.
 		_, _ = os.Stdout.WriteString("\x1b]111\x07")
@@ -99,6 +114,18 @@ func cmdAttach(args []string) int {
 	restore()
 	fmt.Fprintln(os.Stderr, "\n[sbridge] detached")
 	return 0
+}
+
+// currentTitle is the title the agent last set, which the attach stream does not
+// repeat; "" when it set none or the bridge does not say in time.
+func currentTitle(sock string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), dialTimeout)
+	defer cancel()
+	snap, err := sbridge.Dump(ctx, sock)
+	if err != nil {
+		return ""
+	}
+	return snap.OSCTitle
 }
 
 // sendResize performs a one-shot resize request; failures are ignored (the

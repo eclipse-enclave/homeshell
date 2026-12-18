@@ -58,18 +58,20 @@ test('Shift+F10 on a row opens its actions, and Stop stops it', async ({
   await expect(row).toBeFocused();
 });
 
-// The hint is shown, not said: aria-keyshortcuts tells a screen reader.
+// The hint is shown, not said: aria-keyshortcuts tells a screen reader. On a
+// Mac the menu names Return and Cmd+Backspace, as Finder's does.
 test("a row's menu shows the keys of Rename and Delete beside them", async ({
   page,
   request,
+  mac,
 }) => {
   const { row } = await runningSession(page, request);
   await row.focus();
   await page.keyboard.press('Shift+F10');
   const menu = page.getByRole('menu', { name: /^Actions for session / });
   for (const [name, keys, aria] of [
-    ['Rename', 'F2', 'F2'],
-    ['Delete', 'Delete', 'Delete'],
+    mac ? ['Rename', '↩', 'Enter'] : ['Rename', 'F2', 'F2'],
+    mac ? ['Delete', '⌘⌫', 'Meta+Backspace'] : ['Delete', 'Delete', 'Delete'],
   ]) {
     const item = menu.getByRole('menuitem', { name, exact: true });
     const hint = item.locator('[aria-hidden="true"]');

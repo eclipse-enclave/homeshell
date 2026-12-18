@@ -1096,7 +1096,35 @@ func (s *Service) Open(ctx context.Context, ref SessionRef, mode string) (OpenRe
 	if err != nil {
 		return OpenResult{}, err
 	}
-	return p.Open(ctx, ref, mode)
+	var opts OpenOptions
+	for _, sess := range ws.Sessions {
+		if sess.ID == ref.SessionID {
+			opts.Window = Window{
+				Title: s.windowTitle(ref.ProjectID, ws, sessionName(sess)),
+				Place: s.windowTitle(ref.ProjectID, ws),
+			}
+		}
+	}
+	return p.Open(ctx, ref, mode, opts)
+}
+
+// windowTitle names a terminal window opened in a workstream: what it holds, if
+// that is more than the workstream itself, then the workstream and its project.
+func (s *Service) windowTitle(projectID string, ws domain.Workstream, holds ...string) string {
+	parts := append(holds, ws.Name)
+	if project, err := s.store.Project(projectID); err == nil {
+		parts = append(parts, project.Name)
+	}
+	return terminal.WindowTitle(parts...)
+}
+
+// sessionName is what a window calls a session: its title, or its agent while it
+// has none.
+func sessionName(sess domain.Session) string {
+	if title := strings.TrimSpace(sess.Title); title != "" {
+		return title
+	}
+	return sess.Agent
 }
 
 // OpenWorkstream hands a workstream to the user in the chosen mode, one of the
@@ -1108,7 +1136,7 @@ func (s *Service) OpenWorkstream(ctx context.Context, ref WorkstreamRef, mode st
 		return OpenResult{}, ErrWorkstreamNotFound
 	}
 	if entryID, isOpenWith := domain.IsOpenWithMode(mode); isOpenWith {
-		return s.openWithCommand(ctx, ws, entryID)
+		return s.openWithCommand(ctx, ref, ws, entryID)
 	}
 	if sessionID, isShell := domain.IsSessionShellMode(mode); isShell {
 		return s.openSessionShell(ctx, ref, ws, sessionID)
@@ -1118,11 +1146,11 @@ func (s *Service) OpenWorkstream(ctx context.Context, ref WorkstreamRef, mode st
 	}
 	switch mode {
 	case "":
-		return s.openDefault(ctx, ws)
+		return s.openDefault(ctx, ref, ws)
 	case domain.OpenModeTerminal:
 		// Named explicitly, this is the host shell itself rather than the default
 		// row, which may point elsewhere.
-		return s.openWorkingDir(ctx, ws)
+		return s.openWorkingDir(ctx, ref, ws)
 	default:
 		return OpenResult{}, fmt.Errorf("%w: %q", ErrUnknownOpenMode, mode)
 	}
@@ -1171,7 +1199,7 @@ func (s *Service) openLink(ctx context.Context, ref WorkstreamRef, ws domain.Wor
 		if merr != nil {
 			return OpenResult{}, merr
 		}
-		return OpenResult{Mode: domain.LinkModeFor(linkID), Data: data}, nil
+		return OpenResult{Mode: domain.LinkModeFor(linkID), Data: data, Session: &sref}, nil
 	}
 	if anyOpener {
 		return OpenResult{}, fmt.Errorf("%w: no session declares the link %q", ErrUnknownOpenMode, linkID)
@@ -1227,18 +1255,24 @@ func (s *Service) openSessionShell(ctx context.Context, ref WorkstreamRef, ws do
 		if !ok {
 			return OpenResult{}, fmt.Errorf("%w: session %q runs on this host", ErrUnknownOpenMode, sessionID)
 		}
-		return opener.OpenShell(ctx, SessionRef{ProjectID: ref.ProjectID, WorkstreamID: ref.WorkstreamID, SessionID: sessionID})
+		sref := SessionRef{ProjectID: ref.ProjectID, WorkstreamID: ref.WorkstreamID, SessionID: sessionID}
+		opts := OpenOptions{Window: Window{Title: s.windowTitle(ref.ProjectID, ws, sessionName(sess)+" (shell)")}}
+		res, err := opener.OpenShell(ctx, sref, opts)
+		if err == nil {
+			res.Session = &sref
+		}
+		return res, err
 	}
 	return OpenResult{}, fmt.Errorf("%w: no session %q in this workstream", ErrNoShellEnvironment, sessionID)
 }
 
 // openWorkingDir opens a shell in the workstream's directory on the daemon host.
-func (s *Service) openWorkingDir(ctx context.Context, ws domain.Workstream) (OpenResult, error) {
+func (s *Service) openWorkingDir(ctx context.Context, ref WorkstreamRef, ws domain.Workstream) (OpenResult, error) {
 	dir, err := s.materializedDir(ws)
 	if err != nil {
 		return OpenResult{}, err
 	}
-	if err := s.term.Launch(ctx, terminal.ShellIn(dir), ws.Name); err != nil {
+	if err := s.term.Launch(ctx, terminal.ShellIn(dir), s.windowTitle(ref.ProjectID, ws)); err != nil {
 		return OpenResult{}, fmt.Errorf("could not open a terminal: %w", err)
 	}
 	data, err := json.Marshal(map[string]string{"target": "host", "workingDir": dir})

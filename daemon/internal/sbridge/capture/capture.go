@@ -4,7 +4,6 @@
 package capture
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -146,17 +145,6 @@ func (c *Capture) recoverBroken() {
 	if r := recover(); r != nil {
 		c.broken = fmt.Sprintf("terminal emulation failed: %v", r)
 	}
-}
-
-// SnapshotJSON marshals the current snapshot, newline-terminated — the dump
-// payload served per socket connection.
-func (c *Capture) SnapshotJSON() []byte {
-	snap := c.Snapshot()
-	data, err := json.Marshal(snap)
-	if err != nil {
-		data, _ = json.Marshal(sbridge.Snapshot{Error: err.Error()})
-	}
-	return append(data, '\n')
 }
 
 // Snapshot returns the rendered screen, OSC title, and OSC 9;4 progress.

@@ -81,8 +81,8 @@ type SessionProvider interface {
 	SessionState(ctx context.Context, ref SessionRef) (domain.Session, error)
 
 	// Open resolves how to open a session for interactive work in the given mode
-	// (one of Capabilities.OpenModes).
-	Open(ctx context.Context, ref SessionRef, mode string) (OpenResult, error)
+	// (one of Capabilities.OpenModes), as opts asks.
+	Open(ctx context.Context, ref SessionRef, mode string, opts OpenOptions) (OpenResult, error)
 
 	// DiscoverSessions reports every session the provider observes for a project,
 	// each tagged with the working directory it runs in, which the daemon matches
@@ -183,7 +183,7 @@ type Draft struct {
 // Return ErrNoShellEnvironment when the session has no live environment right
 // now (a conflict for the client); any other error is reported as it is.
 type ShellOpener interface {
-	OpenShell(ctx context.Context, ref SessionRef) (OpenResult, error)
+	OpenShell(ctx context.Context, ref SessionRef, opts OpenOptions) (OpenResult, error)
 }
 
 // Link is one browser-openable hand-off a session provider reports for a
@@ -385,6 +385,33 @@ type SessionRef struct {
 	SessionID    string
 }
 
+// OpenOptions says how SessionProvider.Open and ShellOpener.OpenShell open a
+// session. The zero value leaves every choice to the provider.
+type OpenOptions struct {
+	// Window names the terminal window the session opens in.
+	Window Window
+}
+
+// Window names a terminal window. The zero value leaves the naming to the
+// provider.
+type Window struct {
+	// Title is the whole title: the session, its workstream, and their project.
+	Title string
+	// Place is the end of that title, saying where the session sits: its
+	// workstream and project. A window attached to the session keeps it after
+	// the titles the agent sets.
+	Place string
+}
+
+// TitleOr is the title given, or own, the provider's name for the window, when
+// none was.
+func (w Window) TitleOr(own string) string {
+	if w.Title != "" {
+		return w.Title
+	}
+	return own
+}
+
 // RemoveOptions controls the behaviour of WorkstreamProvider.Remove. The zero
 // value deletes the files.
 type RemoveOptions struct {
@@ -434,6 +461,9 @@ type Capabilities struct {
 type OpenResult struct {
 	Mode string          `json:"mode"`
 	Data json.RawMessage `json:"data"`
+	// Session is the one session the open used, as a session's shell or a link
+	// its provider declares; nil otherwise. The daemon's own business.
+	Session *SessionRef `json:"-"`
 }
 
 // SessionSchemaOption is one session type a provider offers in a workstream: a

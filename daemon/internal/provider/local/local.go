@@ -198,6 +198,16 @@ type Runtime interface {
 	Output(ctx context.Context, argv []string) ([]byte, error)
 }
 
+// TerminalReporter is an optional Runtime capability: which process is attached
+// to a target as its terminal, so that Open can bring that terminal's window
+// forward instead of opening another, which would disconnect it.
+type TerminalReporter interface {
+	// AttachedTerminal returns the process's ID, 0 when no terminal is attached
+	// or the runtime cannot tell. location is where the target serves when that
+	// is not its current location (LocationRecorder), else empty.
+	AttachedTerminal(ctx context.Context, target, location string) int
+}
+
 // ExitRecorder is an optional Runtime capability: how a target's agent last
 // exited (status and final screen), so a session that ended on its own can say
 // why. recorded is the location persisted at launch, as for LocateElsewhere.
@@ -947,42 +957,71 @@ func (p *Provider) detectChanged(ctx context.Context, last map[string]sessionMar
 	return changed
 }
 
-// Open launches a local terminal emulator attached to the given session, so the
-// user can interact with the running agent. It ensures the session's terminal
-// is alive (resuming it if the bridge process had died) before attaching.
-// Opening a session that already has a terminal attached moves it into the
-// new window: the bridge detaches the previous client (last attach wins).
-func (p *Provider) Open(ctx context.Context, ref provider.SessionRef, mode string) (provider.OpenResult, error) {
+// Open brings the given session's terminal to the user, so that they can
+// interact with the running agent. It ensures the session's terminal is alive
+// (resuming it if the bridge process had died) first. A terminal already
+// attached has its window brought forward where the emulator allows it.
+// Otherwise a new window attaches, which moves the session into it: the bridge
+// detaches the previous client (last attach wins).
+func (p *Provider) Open(ctx context.Context, ref provider.SessionRef, mode string, opts provider.OpenOptions) (provider.OpenResult, error) {
 	if mode != "terminal" {
 		return provider.OpenResult{}, fmt.Errorf("unsupported open mode %q", mode)
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	ws, s := p.findSessionLocked(ref.ProjectID, ref.SessionID)
-	if s == nil {
-		return provider.OpenResult{}, fmt.Errorf("session %q not found", ref.SessionID)
+	target, title, elsewhere, err := p.openTarget(ctx, ref)
+	if err != nil {
+		return provider.OpenResult{}, err
 	}
-	if quit := p.ensureAliveLocked(ctx, ws, s); quit {
-		return provider.OpenResult{}, fmt.Errorf("session %q: %w", ref.SessionID, provider.ErrSessionStopped)
+	// A session takes one terminal, so a second window would disconnect the
+	// first.
+	if !p.raiseTerminal(ctx, target, elsewhere) {
+		// Attach where the session actually is. Addressing the current location
+		// for one serving elsewhere opens a terminal that fails to dial and
+		// closes immediately, while this call still reports success.
+		cmd := p.runtime.AttachCommand(target)
+		if elsewhere != "" {
+			cmd = p.runtime.(LocationRecorder).AttachCommandAt(elsewhere)
+		}
+		cmd = sbridge.PlaceAttach(cmd, opts.Window.Place)
+		if err := p.term.Launch(ctx, terminal.HoldOnFailure(cmd...), opts.Window.TitleOr(title)); err != nil {
+			return provider.OpenResult{}, fmt.Errorf("could not open a terminal: %w", err)
+		}
 	}
-	if s.resumeFailed {
-		return provider.OpenResult{}, provider.ErrSessionGone
-	}
-	// Attach where the session actually is. Addressing the current location for
-	// one serving elsewhere opens a terminal that fails to dial and closes
-	// immediately, while this call still reports success.
-	cmd := p.runtime.AttachCommand(s.target)
-	if elsewhere := p.reachableAt(ctx, s); elsewhere != "" {
-		cmd = p.runtime.(LocationRecorder).AttachCommandAt(elsewhere)
-	}
-	if err := p.term.Launch(ctx, terminal.HoldOnFailure(cmd...), s.title); err != nil {
-		return provider.OpenResult{}, fmt.Errorf("could not open a terminal: %w", err)
-	}
-	data, err := json.Marshal(map[string]string{"target": s.target})
+	data, err := json.Marshal(map[string]string{"target": target})
 	if err != nil {
 		return provider.OpenResult{}, err
 	}
 	return provider.OpenResult{Mode: mode, Data: data}, nil
+}
+
+// openTarget makes sure the session ref names is alive and returns what Open
+// needs of it: its target, its title, and where it serves when that is not its
+// current location. Open asks the bridge and the emulator about the session's
+// terminal after this returns, without the lock, as both can take seconds.
+func (p *Provider) openTarget(ctx context.Context, ref provider.SessionRef) (target, title, elsewhere string, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ws, s := p.findSessionLocked(ref.ProjectID, ref.SessionID)
+	if s == nil {
+		return "", "", "", fmt.Errorf("session %q not found", ref.SessionID)
+	}
+	if quit := p.ensureAliveLocked(ctx, ws, s); quit {
+		return "", "", "", fmt.Errorf("session %q: %w", ref.SessionID, provider.ErrSessionStopped)
+	}
+	if s.resumeFailed {
+		return "", "", "", provider.ErrSessionGone
+	}
+	return s.target, s.title, p.reachableAt(ctx, s), nil
+}
+
+// raiseTerminal brings forward the window of the terminal already attached to
+// target and reports whether it did. location is where the target serves when
+// that is not its current location, else empty.
+func (p *Provider) raiseTerminal(ctx context.Context, target, location string) bool {
+	reporter, ok := p.runtime.(TerminalReporter)
+	if !ok {
+		return false
+	}
+	return terminal.Raise(ctx, p.term, reporter.AttachedTerminal(ctx, target, location))
 }
 
 // launchLocked starts a fresh agent session in ws.dir with a new session UUID

@@ -49,11 +49,7 @@ export interface ListKey extends KeyHelp {
   on?: readonly ListItemKind[];
 }
 
-/**
- * The keys of the workstream list (handleListKeyDown, and WorkstreamCard and
- * SessionRow for the focused item's own).
- */
-export const LIST_KEYS: readonly ListKey[] = [
+const MOVE_KEYS: readonly ListKey[] = [
   {
     keys: ['arrowup', 'arrowdown'],
     label: 'Move between workstreams, sessions and untracked worktrees',
@@ -69,6 +65,9 @@ export const LIST_KEYS: readonly ListKey[] = [
     label: 'Collapse, or go to the workstream',
     on: ['session'],
   },
+];
+
+const ITEM_KEYS: readonly ListKey[] = [
   {
     keys: ['enter'],
     label:
@@ -80,6 +79,29 @@ export const LIST_KEYS: readonly ListKey[] = [
     label: 'Rename the focused workstream or session',
     on: ['card', 'session'],
   },
+];
+
+/** On a Mac Return renames, as in Finder, and Cmd+O or Cmd+Down opens. */
+const MAC_ITEM_KEYS: readonly ListKey[] = [
+  {
+    keys: ['enter', 'f2'],
+    label: 'Rename the focused workstream or session',
+    on: ['card', 'session'],
+  },
+  {
+    keys: ['mod+o', 'mod+arrowdown'],
+    label:
+      'Open the focused workstream or session, continue an ended one, or add an untracked worktree',
+    on: ['card', 'session', 'worktree'],
+  },
+  {
+    keys: ['enter'],
+    label: 'Add the focused untracked worktree',
+    on: ['worktree'],
+  },
+];
+
+const MENU_KEYS: readonly ListKey[] = [
   {
     keys: ['delete'],
     mac: ['delete', 'mod+backspace'],
@@ -93,19 +115,29 @@ export const LIST_KEYS: readonly ListKey[] = [
   },
 ];
 
+/**
+ * The keys of the workstream list on the platform, macOS when `mac` is set
+ * (handleListKeyDown, and WorkstreamCard, SessionRow and UntrackedWorktrees for
+ * the focused item's own).
+ */
+export function listKeys(mac = isMac()): readonly ListKey[] {
+  return [...MOVE_KEYS, ...(mac ? MAC_ITEM_KEYS : ITEM_KEYS), ...MENU_KEYS];
+}
+
 /** The keys a focused `item` of the list answers, as aria-keyshortcuts. */
 export function listItemKeyShortcuts(
   item: ListItemKind,
   mac = isMac(),
 ): string {
-  return LIST_KEYS.filter((key) => key.on?.includes(item))
+  return listKeys(mac)
+    .filter((key) => key.on?.includes(item))
     .flatMap((key) => platformKeys(key, mac).map((keys) => ariaKeys(keys, mac)))
     .join(' ');
 }
 
 /** Every key of the list and what it does, for a screen reader. */
 export function describeListKeys(mac = isMac()): string {
-  return LIST_KEYS.map(
+  return listKeys(mac).map(
     (key) =>
       `${platformKeys(key, mac)
         .map((keys) => ariaKeys(keys, mac))

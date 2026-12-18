@@ -5,7 +5,7 @@ import controls from './controls.module.css';
 import { CopyablePath } from './copyable-path';
 import foldStyles from './fold.module.css';
 import { ChevronDownIcon } from './icons';
-import { isModified } from './keys';
+import { isModified, isOpenKey } from './keys';
 import {
   controlTabIndexFor,
   listItemKeyShortcuts,
@@ -83,10 +83,12 @@ export function UntrackedWorktrees({
     event: KeyboardEvent<HTMLLIElement>,
     path: string,
   ) => {
-    if (event.target !== event.currentTarget || isModified(event)) return;
-    if (event.key === 'Enter' && !event.repeat) {
+    if (event.target !== event.currentTarget) return;
+    if (isOpenKey(event) || (event.key === 'Enter' && !isModified(event))) {
       event.preventDefault();
-      if (!blocked) onAdd(path);
+      if (!event.repeat && !blocked) onAdd(path);
+    } else if (isModified(event)) {
+      return;
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
       foldRef.current?.focus();

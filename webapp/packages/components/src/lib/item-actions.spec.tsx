@@ -86,10 +86,63 @@ describe('the actions menu', () => {
     expect(rename.getAttribute('aria-keyshortcuts')).toBe('F2');
     expect(
       screen.getByRole('menuitem', { name: 'Delete' }).textContent,
-    ).toMatch(/^Delete.+/);
+    ).toBe('DeleteDelete');
     expect(
       screen.getByRole('menuitem', { name: 'Open' }).textContent,
     ).toBe('Open');
+  });
+
+  describe('on a Mac', () => {
+    beforeEach(() => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+      );
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("shows Cmd+Backspace beside a row's Delete", () => {
+      const { row } = renderRow();
+      fireEvent.contextMenu(row);
+
+      const remove = screen.getByRole('menuitem', { name: 'Delete' });
+      expect(remove.textContent).toBe('Delete⌘⌫');
+      expect(remove.getAttribute('aria-keyshortcuts')).toBe('Meta+Backspace');
+    });
+
+    it("shows Cmd+Backspace beside a card's Delete, and in its button's tooltip", () => {
+      render(
+        <WorkstreamCard
+          projectPath="/p"
+          workstream={{
+            id: 'w1',
+            name: 'feature/x',
+            provider: 'fake',
+            strategyId: 'in-place',
+            strategy: 'in place',
+            state: 'running',
+            runtimeState: 'running',
+            effectiveState: 'running',
+            sessions: [],
+          }}
+          tabStopId="w1"
+          onDelete={vi.fn()}
+        />,
+      );
+      const button = screen.getByRole('button', {
+        name: 'Delete workstream feature/x',
+      });
+      expect(button.getAttribute('title')).toMatch(/ \(⌘⌫, ⌥D\)$/);
+      expect(button.getAttribute('aria-keyshortcuts')).toBe(
+        'Meta+Backspace Alt+D',
+      );
+
+      fireEvent.contextMenu(
+        screen.getByRole('region', { name: 'Workstream feature/x' }),
+      );
+      const remove = screen.getByRole('menuitem', { name: 'Delete' });
+      expect(remove.textContent).toBe('Delete⌘⌫');
+      expect(remove.getAttribute('aria-keyshortcuts')).toBe('Meta+Backspace');
+    });
   });
 
   it("shows F2 beside a card's Rename", () => {

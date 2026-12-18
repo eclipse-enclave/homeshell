@@ -106,7 +106,7 @@ func TestBridgeExitRightAfterStartFailsSessionAndKeepsContainer(t *testing.T) {
 				t.Fatalf("error=%q", got.Error)
 			}
 			ref := provider.SessionRef{ProjectID: project.ID, SessionID: created.ID}
-			if _, err := p.Open(context.Background(), ref, "terminal"); !errors.Is(err, provider.ErrSessionStopped) {
+			if _, err := p.Open(context.Background(), ref, "terminal", provider.OpenOptions{}); !errors.Is(err, provider.ErrSessionStopped) {
 				t.Fatalf("open=%v", err)
 			}
 			if err := p.RemoveSession(context.Background(), ref); err != nil {

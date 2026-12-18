@@ -5,16 +5,21 @@
 // authenticates exactly like a browser (docs/ARCHITECTURE.md, "Desktop shell"). No UI
 // assets are bundled here — doing so would break the daemon's loopback/cookie
 // auth.
+//
+// Run as `homeshell-desktop notify`, it opens no window: it posts one
+// notification as the app for the daemon and exits (internal/notification).
 package main
 
 import (
 	"log"
+	"os"
 
 	webview "github.com/webview/webview_go"
 
 	"github.com/eclipsesource/homeshell/desktop/internal/appmenu"
 	"github.com/eclipsesource/homeshell/desktop/internal/filepanel"
 	"github.com/eclipsesource/homeshell/desktop/internal/launch"
+	"github.com/eclipsesource/homeshell/desktop/internal/notification"
 	"github.com/eclipsesource/homeshell/desktop/internal/shell"
 )
 
@@ -23,6 +28,9 @@ var version string
 
 func main() {
 	log.SetFlags(0)
+	if len(os.Args) > 1 && os.Args[1] == notification.Command {
+		os.Exit(notification.Run(os.Args[2:], notification.Center{Post: notification.Post, Withdraw: notification.Withdraw}, os.Stderr))
+	}
 	if err := run(); err != nil {
 		// Also on stderr, for whoever started this from a terminal. A packaged
 		// launch has none, which is why run() renders failures into the window.
@@ -62,6 +70,26 @@ func run() (err error) {
 	// and after Run returns — so neither needs synchronisation of its own.
 	var launchErr error
 	closed := false
+	show := func(target notification.Target) {
+		window.Dispatch(func() {
+			if !closed {
+				notification.BringForward()
+				window.Eval(notification.OpenScript(target))
+			}
+		})
+	}
+	openTerminal := func(target notification.Target) error {
+		err := launch.OpenTerminal(launch.ExecRunner{}, target.ProjectID, target.WorkstreamID, target.SessionID)
+		if err != nil {
+			log.Printf("homeshell-desktop: %v", err)
+		}
+		return err
+	}
+	notification.Install(func(target notification.Target, action notification.Action) {
+		// Off the notification center's thread: opening a terminal waits for
+		// the daemon.
+		go notification.Respond(target, action, openTerminal, show)
+	})
 	resolved := make(chan struct{})
 	go func() {
 		defer close(resolved)

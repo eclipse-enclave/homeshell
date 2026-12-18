@@ -57,6 +57,10 @@ type Snapshot struct {
 	OSCProgress *string `json:"osc_progress"`
 	// Error is set when the emulator failed; the agent keeps running.
 	Error string `json:"error,omitempty"`
+	// TerminalPID is the process attached as the session's terminal, as the
+	// bridge's host numbers it. Zero when no terminal is attached, or when the
+	// bridge cannot tell.
+	TerminalPID int `json:"terminal_pid,omitempty"`
 }
 
 // Exit is the record `bridge serve --exit-file` writes when the agent exits,
@@ -121,6 +125,16 @@ const StopTimeout = 10 * time.Second
 const stopReserve = 2 * time.Second
 
 const maxSnapshotBytes = 8 << 20
+
+// PlaceAttach extends attach, the argv of `homeshell bridge attach`, so that the
+// titles the agent sets in the attached terminal end with place, where its
+// session sits. An empty place leaves the command as it is.
+func PlaceAttach(attach []string, place string) []string {
+	if place == "" {
+		return attach
+	}
+	return append(append(make([]string, 0, len(attach)+2), attach...), "--place", place)
+}
 
 // Dump reads one snapshot. Cancellation closes an established connection
 // too, not just an in-progress dial.

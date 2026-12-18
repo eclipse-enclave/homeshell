@@ -18,15 +18,17 @@ import {
 /**
  * The workstream cards and their session rows as one keyboard-driven list:
  * arrows move a visible focus between them, and the focused row answers Enter,
- * F2, Delete and Right/Left without a mouse.
+ * F2, Delete and Right/Left without a mouse. On a Mac Return renames, and
+ * Cmd+O or Cmd+Down opens.
  */
 
 const liveCard = (page: Page, request: APIRequestContext, sessions = 1) =>
   openWorkstreamCard(page, request, 'hs-ui-kbd-list', 'kbd-list', sessions);
 
-test('arrows move between the card and its session, which Enter opens', async ({
+test('arrows move between the card and its session, which its open key opens', async ({
   page,
   request,
+  mac,
 }) => {
   const { card, row } = await liveCard(page, request);
 
@@ -44,8 +46,42 @@ test('arrows move between the card and its session, which Enter opens', async ({
   const open = page.waitForRequest(
     (req) => req.method() === 'POST' && req.url().endsWith('/open'),
   );
-  await page.keyboard.press('Enter');
+  await page.keyboard.press(mac ? 'Meta+O' : 'Enter');
   expect((await open).postDataJSON()).toEqual({ mode: 'terminal' });
+});
+
+// Cmd+Down opens rather than moving down the list, as in Finder.
+test('Cmd+Down opens the focused session on a Mac', async ({
+  page,
+  request,
+  mac,
+}) => {
+  test.skip(!mac, 'Cmd+Down is an open key only on a Mac');
+  const { row } = await liveCard(page, request);
+
+  await row.focus();
+  const open = page.waitForRequest(
+    (req) => req.method() === 'POST' && req.url().endsWith('/open'),
+  );
+  await page.keyboard.press('Meta+ArrowDown');
+  expect((await open).postDataJSON()).toEqual({ mode: 'terminal' });
+  await expect(row).toBeFocused();
+});
+
+test('Return renames the focused card on a Mac', async ({
+  page,
+  request,
+  mac,
+}) => {
+  test.skip(!mac, 'Enter opens off a Mac');
+  const { card } = await liveCard(page, request);
+
+  await card.focus();
+  await page.keyboard.press('Enter');
+  const box = card.getByRole('textbox', { name: 'Workstream name' });
+  await expect(box).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(card).toBeFocused();
 });
 
 test('F2 renames the focused session and hands focus back', async ({
@@ -111,7 +147,7 @@ test('Cmd+Backspace asks to delete the focused row on a Mac', async ({
 
   await expect(row).toHaveAttribute(
     'aria-keyshortcuts',
-    'ArrowRight ArrowLeft Enter F2 Delete Meta+Backspace Shift+F10',
+    'ArrowRight ArrowLeft Enter F2 Meta+O Meta+ArrowDown Delete Meta+Backspace Shift+F10',
   );
   await row.focus();
   await page.keyboard.press('Meta+Backspace');
@@ -134,6 +170,11 @@ test('the list describes its keys, and its items do not', async ({
     mac
       ? /\. Delete or Meta\+Backspace: Delete the focused workstream or session\./
       : /\. Delete: Delete the focused workstream or session\./,
+  );
+  await expect(list).toHaveAccessibleDescription(
+    mac
+      ? /\. Enter or F2: Rename the focused workstream or session\./
+      : /\. F2: Rename the focused workstream or session\./,
   );
   await expect(card).toHaveAccessibleDescription('');
   await expect(row).toHaveAccessibleDescription('');

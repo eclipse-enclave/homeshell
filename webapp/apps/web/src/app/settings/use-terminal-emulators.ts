@@ -6,6 +6,8 @@ export interface TerminalEmulator {
   label: string;
   /** Whether the daemon found it on its host. */
   installed: boolean;
+  /** The profiles its windows can open with; absent when it takes none. */
+  profiles?: string[];
 }
 
 /** The daemon's answer to `GET /api/terminal-emulators`. */

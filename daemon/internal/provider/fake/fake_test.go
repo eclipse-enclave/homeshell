@@ -76,10 +76,10 @@ func TestOpenAndCreateSession(t *testing.T) {
 	}
 
 	sref := provider.SessionRef{ProjectID: "p1", WorkstreamID: "w1", SessionID: session.ID}
-	if _, err := p.Open(context.Background(), sref, "terminal"); err != nil {
+	if _, err := p.Open(context.Background(), sref, "terminal", provider.OpenOptions{}); err != nil {
 		t.Errorf("open terminal: %v", err)
 	}
-	if _, err := p.Open(context.Background(), sref, "ide"); err == nil {
+	if _, err := p.Open(context.Background(), sref, "ide", provider.OpenOptions{}); err == nil {
 		t.Errorf("open unsupported mode = nil; want error")
 	}
 

@@ -114,8 +114,8 @@ func TestOpenWithRunsAnInTerminalEntryInsideATerminal(t *testing.T) {
 	if !strings.Contains(script, dir) || !strings.Contains(script, "nvim .") {
 		t.Errorf("launched command %q; want it to cd into %q and run the line", script, dir)
 	}
-	if launcher.title != "test" {
-		t.Errorf("window title = %q; want the workstream name", launcher.title)
+	if launcher.title != "Neovim · test · p1" {
+		t.Errorf("window title = %q; want the entry, the workstream, and its project", launcher.title)
 	}
 	if runner.calls != 0 {
 		t.Errorf("detached runner called %d times; want none", runner.calls)

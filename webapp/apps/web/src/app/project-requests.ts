@@ -237,6 +237,27 @@ export async function openSession(
   }
 }
 
+/**
+ * Tells the daemon the user is looking at a session, so that it can withdraw
+ * the session's native notifications. Nothing waits on it, so a failure is
+ * only logged.
+ */
+export async function markSessionViewed(
+  projectId: string,
+  workstreamId: string,
+  sessionId: string,
+): Promise<void> {
+  const url = `/api/projects/${encodeURIComponent(projectId)}/workstreams/${encodeURIComponent(workstreamId)}/sessions/${encodeURIComponent(sessionId)}/viewed`;
+  try {
+    const res = await fetch(url, { method: 'POST' });
+    if (!res.ok) {
+      console.warn(`marking session ${sessionId} viewed: HTTP ${res.status}`);
+    }
+  } catch (error) {
+    console.warn(`marking session ${sessionId} viewed:`, error);
+  }
+}
+
 export async function fetchWorkstreamProviders(
   projectId: string,
 ): Promise<Provider[]> {

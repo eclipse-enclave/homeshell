@@ -110,6 +110,20 @@ type fakeRuntime struct {
 	// exits are the recorded exits LastExit reports, keyed by the recorded
 	// location, or by target for a session without one.
 	exits map[string]sbridge.Exit
+	// terminals holds, by target, the process attached as its terminal.
+	terminals map[string]int
+	// terminalHook runs before AttachedTerminal takes mu, so it may call back
+	// into the provider.
+	terminalHook func()
+}
+
+func (f *fakeRuntime) AttachedTerminal(_ context.Context, target, _ string) int {
+	if f.terminalHook != nil {
+		f.terminalHook()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.terminals[target]
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -306,14 +320,34 @@ func (f *fakeStore) Save(ws []PersistedWorkspace) error {
 
 type fakeTerminal struct {
 	launched [][]string
+	titles   []string
 	err      error
+	// windows holds the processes whose window can be raised; raised records
+	// every process Raise was asked about.
+	windows map[int]bool
+	raised  []int
+	// hook runs at the start of Raise and Launch, so it may call back into the
+	// provider.
+	hook func()
 }
 
-func (f *fakeTerminal) Launch(_ context.Context, cmd []string, _ string) error {
+func (f *fakeTerminal) Raise(_ context.Context, pid int) bool {
+	if f.hook != nil {
+		f.hook()
+	}
+	f.raised = append(f.raised, pid)
+	return f.windows[pid]
+}
+
+func (f *fakeTerminal) Launch(_ context.Context, cmd []string, title string) error {
+	if f.hook != nil {
+		f.hook()
+	}
 	if f.err != nil {
 		return f.err
 	}
 	f.launched = append(f.launched, cmd)
+	f.titles = append(f.titles, title)
 	return nil
 }
 
@@ -509,6 +543,47 @@ func TestRemoveSessionStops(t *testing.T) {
 	}
 }
 
+func TestOpenTitlesTheWindowAsAskedOrByTheSession(t *testing.T) {
+	p := newForTest(t, newFakeRuntime(), &fakeStore{})
+	ft := &fakeTerminal{}
+	p.term = ft
+	sref := createSession(t, p, "proj1", testDir)
+	own, err := p.SessionState(context.Background(), sref)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := p.Open(context.Background(), sref, "terminal", provider.OpenOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	asked := provider.OpenOptions{Window: provider.Window{Title: "Fix login · auth · homeshell"}}
+	if _, err := p.Open(context.Background(), sref, "terminal", asked); err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []string{own.Title, "Fix login · auth · homeshell"}; !slices.Equal(ft.titles, want) {
+		t.Errorf("window titles = %q, want %q", ft.titles, want)
+	}
+}
+
+func TestOpenAttachesWithThePlaceOfTheSession(t *testing.T) {
+	rt := newFakeRuntime()
+	p := newForTest(t, rt, &fakeStore{})
+	ft := &fakeTerminal{}
+	p.term = ft
+	sref := createSession(t, p, "proj1", testDir)
+	placed := provider.OpenOptions{Window: provider.Window{Place: "auth · homeshell"}}
+
+	if _, err := p.Open(context.Background(), sref, "terminal", placed); err != nil {
+		t.Fatal(err)
+	}
+
+	want := terminal.HoldOnFailure("fake-attach", rt.starts[0].target, "--place", "auth · homeshell")
+	if len(ft.launched) != 1 || !slices.Equal(ft.launched[0], want) {
+		t.Errorf("terminal launched = %q, want [%q]", ft.launched, want)
+	}
+}
+
 func TestOpenLaunchesTerminal(t *testing.T) {
 	rt := newFakeRuntime()
 	p := newForTest(t, rt, &fakeStore{})
@@ -517,7 +592,7 @@ func TestOpenLaunchesTerminal(t *testing.T) {
 	sref := createSession(t, p, "proj1", testDir)
 	target := rt.starts[0].target
 
-	res, err := p.Open(context.Background(), sref, "terminal")
+	res, err := p.Open(context.Background(), sref, "terminal", provider.OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,11 +612,11 @@ func TestOpenLaunchesTerminal(t *testing.T) {
 	if data["target"] != target {
 		t.Errorf("open target = %q, want %q", data["target"], target)
 	}
-	if _, err := p.Open(context.Background(), sref, "ide"); err == nil {
+	if _, err := p.Open(context.Background(), sref, "ide", provider.OpenOptions{}); err == nil {
 		t.Error("expected error for unsupported mode")
 	}
 	unknown := provider.SessionRef{ProjectID: "proj1", WorkstreamID: sref.WorkstreamID, SessionID: "nope"}
-	if _, err := p.Open(context.Background(), unknown, "terminal"); err == nil {
+	if _, err := p.Open(context.Background(), unknown, "terminal", provider.OpenOptions{}); err == nil {
 		t.Error("expected error opening an unknown session")
 	}
 }
@@ -803,6 +878,95 @@ func TestStopAddressesALegacyLocationWithNoRecordedSocket(t *testing.T) {
 	}
 }
 
+// A session takes one terminal: a second attach disconnects the first. So Open
+// brings the window already attached forward, and opens another only when
+// there is none it can bring forward.
+func TestOpenRaisesTheTerminalAlreadyAttached(t *testing.T) {
+	tests := []struct {
+		name         string
+		attached     int
+		windows      map[int]bool
+		wantRaised   []int
+		wantLaunches int
+	}{
+		{name: "no terminal attached", wantLaunches: 1},
+		{name: "an attached terminal whose window comes forward", attached: 4711, windows: map[int]bool{4711: true}, wantRaised: []int{4711}},
+		{name: "an attached terminal with no window to raise", attached: 4711, wantRaised: []int{4711}, wantLaunches: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rt := newFakeRuntime()
+			p := newForTest(t, rt, &fakeStore{})
+			term := &fakeTerminal{windows: tt.windows}
+			p.term = term
+			sref := createSession(t, p, "proj1", testDir)
+			target := rt.starts[0].target
+			rt.terminals = map[string]int{target: tt.attached}
+
+			res, err := p.Open(context.Background(), sref, "terminal", provider.OpenOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(term.raised, tt.wantRaised) {
+				t.Errorf("raised %v, want %v", term.raised, tt.wantRaised)
+			}
+			if len(term.launched) != tt.wantLaunches {
+				t.Errorf("terminal launches = %d, want %d", len(term.launched), tt.wantLaunches)
+			}
+			var data map[string]string
+			if err := json.Unmarshal(res.Data, &data); err != nil || data["target"] != target {
+				t.Errorf("open result = %s (%v), want target %q", res.Data, err, target)
+			}
+		})
+	}
+}
+
+// Asking the bridge for the attached terminal and Terminal.app for its window
+// can each take seconds, which the provider's polls and other actions must not
+// wait out.
+func TestOpenAsksForTheTerminalWithoutHoldingTheLock(t *testing.T) {
+	tests := []struct {
+		name     string
+		attached int
+		windows  map[int]bool
+		// wantSteps counts the report, the raise, and the launch.
+		wantSteps int
+	}{
+		{name: "no terminal attached", wantSteps: 2},
+		{name: "an attached terminal whose window comes forward", attached: 4711, windows: map[int]bool{4711: true}, wantSteps: 2},
+		{name: "an attached terminal with no window to raise", attached: 4711, wantSteps: 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rt := newFakeRuntime()
+			p := newForTest(t, rt, &fakeStore{})
+			steps, locked := 0, 0
+			unlocked := func() {
+				steps++
+				if !p.mu.TryLock() {
+					locked++
+					return
+				}
+				p.mu.Unlock()
+			}
+			p.term = &fakeTerminal{windows: tt.windows, hook: unlocked}
+			sref := createSession(t, p, "proj1", testDir)
+			rt.terminals = map[string]int{rt.starts[0].target: tt.attached}
+			rt.terminalHook = unlocked
+
+			if _, err := p.Open(context.Background(), sref, "terminal", provider.OpenOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if steps != tt.wantSteps {
+				t.Errorf("ran %d steps, want %d", steps, tt.wantSteps)
+			}
+			if locked != 0 {
+				t.Errorf("%d of %d steps ran with the provider locked", locked, steps)
+			}
+		})
+	}
+}
+
 // Attaching to the computed socket opens a terminal that cannot dial and
 // closes at once, while Open still reports success.
 func TestOpenAttachesAtTheRecordedLocation(t *testing.T) {
@@ -810,7 +974,7 @@ func TestOpenAttachesAtTheRecordedLocation(t *testing.T) {
 	term := &fakeTerminal{}
 	p.term = term
 
-	if _, err := p.Open(context.Background(), ref, "terminal"); err != nil {
+	if _, err := p.Open(context.Background(), ref, "terminal", provider.OpenOptions{}); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	if len(term.launched) != 1 {
@@ -853,7 +1017,7 @@ func TestConcurrentOpenAndCaptureResumeOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _ = p.Open(context.Background(), ref, "terminal")
+			_, _ = p.Open(context.Background(), ref, "terminal", provider.OpenOptions{})
 		}()
 	}
 	wg.Wait()
@@ -1098,7 +1262,7 @@ func TestOpenOnASessionThatQuitIsRefused(t *testing.T) {
 	term := &fakeTerminal{}
 	p.term = term
 	ref := provider.SessionRef{ProjectID: "proj1", WorkstreamID: "ws1", SessionID: "sess-1"}
-	if _, err := p.Open(context.Background(), ref, "terminal"); !errors.Is(err, provider.ErrSessionStopped) {
+	if _, err := p.Open(context.Background(), ref, "terminal", provider.OpenOptions{}); !errors.Is(err, provider.ErrSessionStopped) {
 		t.Errorf("Open = %v, want ErrSessionStopped", err)
 	}
 	if len(rt.starts) != 0 || len(term.launched) != 0 {
@@ -1190,7 +1354,7 @@ func TestPromptAndKeyOnAGoneSessionAreRefused(t *testing.T) {
 	if err := p.SendKey(context.Background(), ref, "enter"); !errors.Is(err, provider.ErrSessionGone) {
 		t.Errorf("SendKey error = %v, want ErrSessionGone", err)
 	}
-	if _, err := p.Open(context.Background(), ref, "terminal"); !errors.Is(err, provider.ErrSessionGone) {
+	if _, err := p.Open(context.Background(), ref, "terminal", provider.OpenOptions{}); !errors.Is(err, provider.ErrSessionGone) {
 		t.Errorf("Open error = %v, want ErrSessionGone", err)
 	}
 }
