@@ -335,6 +335,39 @@ describe('WorkstreamCard', () => {
     });
   });
 
+  it('opens the session form on the default session option', async () => {
+    const onCreateSession = vi.fn().mockResolvedValue(null);
+    render(
+      <Card
+        loadSessionOptions={vi.fn().mockResolvedValue([
+          {
+            providerId: 'enclave',
+            label: 'Eclipse Enclave',
+            options: [
+              { id: 'claude', label: 'Claude' },
+              { id: 'theia-next', label: 'Theia IDE (Next)' },
+            ],
+          },
+        ])}
+        onCreateSession={onCreateSession}
+        defaultSessionOption="enclave/theia-next"
+        defaultSessionOptionNote="Last used"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'New session' }));
+    const form = await screen.findByRole('form', { name: 'New session' });
+    expect(
+      within(form).getByRole('radio', { name: 'Theia IDE (Next)' }).getAttribute('aria-checked'),
+    ).toBe('true');
+    expect(within(form).getByText('Last used')).toBeTruthy();
+    fireEvent.click(within(form).getByRole('button', { name: 'Start session' }));
+    expect(onCreateSession).toHaveBeenCalledWith({
+      providerId: 'enclave',
+      optionId: 'theia-next',
+      config: {},
+    });
+  });
+
   it('leaves a right-click in the session form to the form', async () => {
     render(
       <Card

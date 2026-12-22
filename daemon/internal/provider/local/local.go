@@ -444,6 +444,7 @@ func (p *Provider) releaseTarget(target string, lock *targetLock) {
 var (
 	_ provider.WatchedDiscoverer   = (*Provider)(nil)
 	_ provider.SessionProvider     = (*Provider)(nil)
+	_ provider.SessionOptionLister = (*Provider)(nil)
 	_ provider.Pruner              = (*Provider)(nil)
 	_ provider.Watcher             = (*Provider)(nil)
 	_ provider.SessionStartStopper = (*Provider)(nil)
@@ -598,6 +599,19 @@ func (p *Provider) SessionSchemas(ctx context.Context, _ provider.WorkstreamRef)
 			Label:  a.Display,
 			Schema: agentspec.Schema(a, models, agentspec.Host),
 		})
+	}
+	return opts, nil
+}
+
+// SessionOptions names the agents SessionSchemas offers, without asking any of
+// them for its models.
+func (p *Provider) SessionOptions(ctx context.Context) ([]provider.SessionOption, error) {
+	var opts []provider.SessionOption
+	for _, a := range p.agents() {
+		if err := p.runtime.Available(ctx, a.Binary); err != nil {
+			continue
+		}
+		opts = append(opts, provider.SessionOption{ID: a.ID, Label: a.Display})
 	}
 	return opts, nil
 }

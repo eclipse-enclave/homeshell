@@ -1635,6 +1635,7 @@ func (s *Service) SessionSchemasFor(ctx context.Context, ref WorkstreamRef) ([]S
 		if available, err := p.Available(ctx); err != nil || !available {
 			continue
 		}
+		defaultOption := askSessionDefault(ctx, p, ref)
 		opts, err := p.SessionSchemas(ctx, ref)
 		if err != nil {
 			slog.Warn("provider failed to list session schemas", "provider", p.ID(), "error", err)
@@ -1643,13 +1644,91 @@ func (s *Service) SessionSchemasFor(ctx context.Context, ref WorkstreamRef) ([]S
 		if len(opts) == 0 {
 			continue
 		}
+		ids := make([]string, len(opts))
+		for i, opt := range opts {
+			ids[i] = opt.ID
+		}
 		all = append(all, SessionProviderSchemas{
-			ProviderID: p.ID(),
-			Label:      p.Label(),
-			Options:    opts,
+			ProviderID:      p.ID(),
+			Label:           p.Label(),
+			DefaultOptionID: defaultOption(ids),
+			Options:         opts,
 		})
 	}
 	return all, nil
+}
+
+// SessionOptions returns the session options the available session providers offer
+// outside any workstream, grouped by provider, each with the default its own
+// configuration names. Clients list them to pick a default session option from.
+func (s *Service) SessionOptions(ctx context.Context) []SessionProviderOptions {
+	var all []SessionProviderOptions
+	for _, p := range s.registry.SessionProviders() {
+		if available, err := p.Available(ctx); err != nil || !available {
+			continue
+		}
+		defaultOption := askSessionDefault(ctx, p, WorkstreamRef{})
+		opts, err := listedSessionOptions(ctx, p)
+		if err != nil {
+			slog.Warn("provider failed to list session options", "provider", p.ID(), "error", err)
+			continue
+		}
+		if len(opts) == 0 {
+			continue
+		}
+		ids := make([]string, len(opts))
+		for i, opt := range opts {
+			ids[i] = opt.ID
+		}
+		all = append(all, SessionProviderOptions{
+			ProviderID:      p.ID(),
+			Label:           p.Label(),
+			DefaultOptionID: defaultOption(ids),
+			Options:         opts,
+		})
+	}
+	return all
+}
+
+// listedSessionOptions names p's session options: through SessionOptionLister when it
+// implements it, otherwise from its schemas.
+func listedSessionOptions(ctx context.Context, p SessionProvider) ([]SessionOption, error) {
+	if lister, ok := p.(SessionOptionLister); ok {
+		return lister.SessionOptions(ctx)
+	}
+	schemas, err := p.SessionSchemas(ctx, WorkstreamRef{})
+	if err != nil {
+		return nil, err
+	}
+	opts := make([]SessionOption, len(schemas))
+	for i, schema := range schemas {
+		opts[i] = SessionOption{
+			ID: schema.ID, Label: schema.Label, Extension: schema.Extension, Origin: schema.Origin,
+		}
+	}
+	return opts, nil
+}
+
+// askSessionDefault starts asking p which session option its own configuration names
+// as the default for ref, and returns a func that waits for the answer, kept only when
+// it is among offered ("" otherwise). Why: asked alongside the options, a form waits on
+// the slower of the two rather than on both; and a default the form cannot show would
+// preselect nothing.
+func askSessionDefault(ctx context.Context, p SessionProvider, ref WorkstreamRef) func(offered []string) string {
+	defaulter, ok := p.(SessionDefaulter)
+	if !ok {
+		return func([]string) string { return "" }
+	}
+	// Buffered, so the answer never blocks when the options fail and nobody waits.
+	answer := make(chan string, 1)
+	go func() { answer <- defaulter.DefaultSessionOption(ctx, ref) }()
+	return func(offered []string) string {
+		id := <-answer
+		if id == "" || !slices.Contains(offered, id) {
+			return ""
+		}
+		return id
+	}
 }
 
 // StopSession asks the session's owning provider to stop it.

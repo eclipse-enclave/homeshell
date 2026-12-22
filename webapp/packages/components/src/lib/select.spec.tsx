@@ -26,6 +26,31 @@ describe('Select', () => {
     expect(onChange).toHaveBeenCalledWith('b');
   });
 
+  it('lists grouped options under headings that cannot be picked', () => {
+    const { container } = render(
+      <Select
+        label="Agent"
+        value=""
+        options={[
+          { value: '', label: 'Automatic' },
+          { value: 'enclave/claude', label: 'Claude', group: 'Eclipse Enclave' },
+          { value: 'enclave/theia', label: 'Theia IDE', group: 'Eclipse Enclave' },
+          { value: 'local/codex', label: 'Codex', group: 'Local System' },
+        ]}
+        onChange={vi.fn()}
+      />
+    );
+    const groups = Array.from(container.querySelectorAll('optgroup'));
+    expect(groups.map((g) => g.label)).toEqual(['Eclipse Enclave', 'Local System']);
+    expect(Array.from(groups[0].querySelectorAll('option')).map((o) => o.value)).toEqual([
+      'enclave/claude',
+      'enclave/theia',
+    ]);
+    // Automatic stays outside any group, and the headings are not options.
+    expect(container.querySelector('select > option')?.textContent).toBe('Automatic');
+    expect(screen.getAllByRole('option')).toHaveLength(4);
+  });
+
   it('renders a badge and can be disabled', () => {
     render(
       <Select

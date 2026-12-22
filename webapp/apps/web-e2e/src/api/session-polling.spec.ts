@@ -279,7 +279,7 @@ test.describe('fast session polling', () => {
         const put = await daemon.api.put('/api/settings', { data: settings });
         expect(put.status()).toBe(200);
         const disk = readDisk();
-        expect(disk.schemaVersion).toBe(2);
+        expect(disk.schemaVersion).toBe(3);
         expect(disk.logLevel).toBe('warn');
         expect(
           (await (await daemon.api.get('/api/settings')).json()).providers

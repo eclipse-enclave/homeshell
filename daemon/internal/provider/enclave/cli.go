@@ -182,6 +182,10 @@ type ResolvedConfig struct {
 	// Valid is false for options a run would refuse, which Error says why.
 	Valid bool
 	Error string
+	// Tool is the tool Enclave's config selects (its `tool` key), the one a run
+	// without --tool starts; empty when none is selected. Only meaningful when
+	// asked without a tool.
+	Tool string
 }
 
 // realCLI shells out to the enclave binary.
@@ -698,6 +702,9 @@ func (c *realCLI) Config(ctx context.Context, projectDir, tool string, flags []s
 		Options sandboxschema.EffectiveConfig `json:"options"`
 		Valid   bool                          `json:"valid"`
 		Error   string                        `json:"error"`
+		Tool    struct {
+			Name *string `json:"name"`
+		} `json:"tool"`
 	}
 	if err := json.Unmarshal(out, &doc); err != nil {
 		return ResolvedConfig{}, fmt.Errorf("%s config: parsing its JSON: %w", binaryName, err)
@@ -705,7 +712,11 @@ func (c *realCLI) Config(ctx context.Context, projectDir, tool string, flags []s
 	if err := doc.check("config", "config"); err != nil {
 		return ResolvedConfig{}, err
 	}
-	return ResolvedConfig{Options: doc.Options, Valid: doc.Valid, Error: doc.Error}, nil
+	resolved := ResolvedConfig{Options: doc.Options, Valid: doc.Valid, Error: doc.Error}
+	if doc.Tool.Name != nil {
+		resolved.Tool = *doc.Tool.Name
+	}
+	return resolved, nil
 }
 
 // envelope heads each versioned JSON document Enclave prints.
@@ -891,6 +902,13 @@ func (c *realCLI) Tools(ctx context.Context) ([]Tool, error) {
 type Tool struct {
 	Name  string
 	Label string
+	// Extension marks a tool installed from an extension (source `user`, or
+	// `override` for one replacing a built-in), not one Enclave ships.
+	Extension bool
+	// Origin is the source an installed tool was added from (`origin.source`, as
+	// `enclave tools list` shows it, already redacted); empty when Enclave has no
+	// record, as for a tool placed by hand.
+	Origin string
 }
 
 // parseToolsJSON reads the enabled tools from `enclave tools list --json`.
@@ -901,6 +919,10 @@ func parseToolsJSON(out []byte) ([]Tool, error) {
 			Name        string `json:"name"`
 			DisplayName string `json:"displayName"`
 			Enabled     bool   `json:"enabled"`
+			Source      string `json:"source"`
+			Origin      *struct {
+				Source string `json:"source"`
+			} `json:"origin"`
 		} `json:"extensions"`
 	}
 	if err := json.Unmarshal(out, &doc); err != nil {
@@ -918,7 +940,14 @@ func parseToolsJSON(out []byte) ([]Tool, error) {
 		if label == "" {
 			label = extension.Name
 		}
-		tools = append(tools, Tool{Name: extension.Name, Label: label})
+		tool := Tool{
+			Name: extension.Name, Label: label,
+			Extension: extension.Source == "user" || extension.Source == "override",
+		}
+		if extension.Origin != nil {
+			tool.Origin = extension.Origin.Source
+		}
+		tools = append(tools, tool)
 	}
 	return tools, nil
 }

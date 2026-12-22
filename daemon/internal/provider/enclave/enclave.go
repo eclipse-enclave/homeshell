@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -46,6 +48,8 @@ var (
 	_ provider.LaunchObserver       = (*Provider)(nil)
 	_ provider.OptionSchemaProvider = (*Provider)(nil)
 	_ provider.SessionProvider      = (*Provider)(nil)
+	_ provider.SessionOptionLister  = (*Provider)(nil)
+	_ provider.SessionDefaulter     = (*Provider)(nil)
 	_ provider.Watcher              = (*Provider)(nil)
 	_ provider.SettingsAware        = (*Provider)(nil)
 	_ provider.Prompter             = (*Provider)(nil)
@@ -199,12 +203,52 @@ func (p *Provider) SessionSchemas(ctx context.Context, ref provider.WorkstreamRe
 			// that is already running (sessionconfig.go); one that cannot offers the
 			// user's authored rows for the same agent.
 			options[i] = provider.SessionSchemaOption{
-				ID: tool.Name, Label: tool.Label, Schema: p.listedSchema(ctx, ref, tool.Name),
+				ID: tool.Name, Label: tool.Label, Extension: tool.Extension, Origin: tool.Origin,
+				Schema: p.listedSchema(ctx, ref, tool.Name),
 			}
 		}()
 	}
 	wait.Wait()
 	return options, nil
+}
+
+// SessionOptions names the tool profiles a session can start with, as
+// SessionSchemas lists them, without building their forms.
+func (p *Provider) SessionOptions(ctx context.Context) ([]provider.SessionOption, error) {
+	tools, err := p.cli.Tools(ctx)
+	if err != nil || len(tools) == 0 {
+		return []provider.SessionOption{{ID: defaultTool, Label: "Claude"}}, nil
+	}
+	options := make([]provider.SessionOption, len(tools))
+	for i, tool := range tools {
+		options[i] = provider.SessionOption{
+			ID: tool.Name, Label: tool.Label, Extension: tool.Extension, Origin: tool.Origin,
+		}
+	}
+	return options, nil
+}
+
+// DefaultSessionOption is the tool Enclave's own config selects (its `tool` key),
+// resolved in the workstream's directory so a project's config counts too, and in
+// the home directory outside one. "" when Enclave selects none or cannot be asked.
+func (p *Provider) DefaultSessionOption(ctx context.Context, ref provider.WorkstreamRef) string {
+	dir, ok := "", false
+	if ref.ProjectID != "" {
+		dir, ok = p.workingDir(ref)
+	}
+	if !ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		dir = home
+	}
+	config, err := p.enclaveConfig(ctx, dir, "")
+	if err != nil {
+		slog.Debug("enclave config did not say which tool is the default", "dir", dir, "error", err)
+		return ""
+	}
+	return config.Tool
 }
 
 // CreateSession starts an Enclave container for the workstream in its working

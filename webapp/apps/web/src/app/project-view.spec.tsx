@@ -1911,3 +1911,34 @@ describe('ProjectView attaching an image', () => {
     expect(posts).toHaveLength(0);
   });
 });
+
+describe('ProjectView default agent', () => {
+  it('records the started session option as the last used default agent', async () => {
+    stubCreates(() => session('s9'));
+    await renderLive(withCards(card('w1', 'first')));
+    fireEvent.click(
+      within(
+        screen.getByRole('region', { name: 'Workstream first' }),
+      ).getByRole('button', { name: 'New session' }),
+    );
+    fireEvent.click(
+      await within(
+        screen.getByRole('region', { name: 'Workstream first' }),
+      ).findByRole('button', { name: 'Start session' }),
+    );
+    const settingsPut = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(
+          ([url, init]) => url === '/api/settings' && init?.method === 'PUT',
+        )
+        .map(([, init]) => JSON.parse(init?.body as string))
+        .at(-1);
+    // The write is debounced.
+    await waitFor(() =>
+      expect(settingsPut()?.sessions.defaultAgent).toMatchObject({
+        lastUsed: 'fake/claude',
+      }),
+    );
+  });
+});

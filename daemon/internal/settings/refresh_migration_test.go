@@ -60,7 +60,7 @@ func TestRefreshDefault(t *testing.T) {
 	}
 }
 
-// The next save, of any setting, writes v2 with the migrated interval.
+// The next save, of any setting, writes the current version with the migrated interval.
 func TestMigrationPersistsOnNextSave(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	input := `{"schemaVersion":1,"settings":{"providers":{"refreshIntervalSec":5},"sessions":{"previewLines":7}}}`
@@ -95,10 +95,10 @@ func TestMigrationPersistsOnNextSave(t *testing.T) {
 
 func TestUnsupportedVersionListsAcceptedSchemas(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.WriteFile(path, []byte(`{"schemaVersion":3}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"schemaVersion":4}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "expected 1 or 2") {
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "expected 1 to 3") {
 		t.Fatalf("incorrect supported schema versions: %v", err)
 	}
 }

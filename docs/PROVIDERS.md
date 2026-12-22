@@ -64,6 +64,8 @@ Capabilities are what clients gate on. Two kinds:
 | `ContinueRefuser` | Session | Refuses to continue a conversation another session in the directory makes ambiguous |
 | `LaunchObserver` | Session | A restart of a session with no launch config replays the settings the provider observed |
 | `OptionSchemaProvider` | Session | One option's schema without listing them all |
+| `SessionOptionLister` | Session | Names its options without a workstream or forms, for `session-options` |
+| `SessionDefaulter` | Session | The option its own config names as the default; served as `defaultOptionId` |
 | `ShellOpener` | Session | A shell inside the session's environment, offered as an extra open mode |
 | `LinkOpener` | Session | Browser links, offered as `link:<id>` open modes |
 | `Watcher` | Session | Pushes change notifications (see [Wiring](#wiring)) |
@@ -227,7 +229,13 @@ Runs each agent in an Enclave container, driven only through the `enclave` CLI
 ([Enclave sessions](ARCHITECTURE.md#enclave-sessions)). Why never Docker directly: the
 container is Enclave's to manage.
 
-- **Options:** one per Enclave tool profile (`enclave tools`), falling back to `claude`.
+- **Options:** one per Enclave tool profile (`enclave tools`), falling back to `claude`. The IDE
+  profiles (`theia`, `theia-next`) are options like any other. A tool installed from an extension
+  (`source` `user`, or `override` for one replacing a built-in) is marked `extension`, with
+  `origin.source` from `enclave tools list` as its `origin`.
+- **Default option:** the tool Enclave's config selects (its `tool` key), as `enclave config`
+  reports it in the workstream's folder, so a project's config counts too, or in the home folder
+  outside one.
 - **Available** when `enclave` is on `PATH` and meets the provider's CLI contract, and the
   session bridge can run (as for [Local System](#local-system)).
 - `OpenShell` opens a shell inside the container.
