@@ -78,6 +78,32 @@
   overflow-y: auto;
 }
 
+/*
+ * A narrow window gives the project page its whole width: the sidebar goes
+ * above it instead of beside it, and the two scroll as one page. The project
+ * list scrolls within a few rows' height, so the page starts in the window's
+ * upper half however many projects there are.
+ * The breakpoint is the settings page's (see settings-view.module.css).
+ */
+@media (max-width: 640px) {
+  .body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .sidebar {
+    width: auto;
+    max-height: min(14rem, 35vh);
+    border-right: none;
+    border-bottom: 1px solid var(--hs-border);
+  }
+
+  .main {
+    flex: 1 0 auto;
+    overflow-y: visible;
+  }
+}
+
 .loading {
   margin: 0;
   padding: 0.45rem 0.6rem;

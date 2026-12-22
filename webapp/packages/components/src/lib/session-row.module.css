@@ -150,9 +150,16 @@ button.info:focus-visible {
   width: 0.7rem;
 }
 
-/* Who the session is, after its name: muted text rather than a pill. */
+/* Who the session is, after its name: muted text rather than a pill. In a
+   tight row it gives way before the title does, which is what tells sessions
+   apart. Its shrink factor dwarfs the title's by enough that the title's share
+   stays under a layout unit: any less, and the title loses a fraction of a
+   pixel and shows an ellipsis while the agent still has room to give. */
 .agent {
-  flex-shrink: 0;
+  flex-shrink: 1000000;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 0.76rem;
   color: var(--hs-text-muted, #8494a7);
   white-space: nowrap;

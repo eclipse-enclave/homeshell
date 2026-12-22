@@ -3,6 +3,7 @@ import {
   type Ref,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -65,6 +66,21 @@ export function AddProjectForm({
   const pathId = useId();
 
   useFormFocus(ref, () => pathRef.current?.focus());
+
+  // Whether the path is longer than its box, which then shows only one end of
+  // it. Measured again when the box changes width, as it does when the window
+  // crosses the width at which the sidebar goes above the page.
+  const [cutOff, setCutOff] = useState(false);
+  useLayoutEffect(() => {
+    const input = pathRef.current;
+    if (!input) return;
+    const measure = () => setCutOff(input.scrollWidth > input.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [path]);
 
   // The in-flight Browse, so unmounting can close the dialog it opened.
   const browseRef = useRef<AbortController | null>(null);
@@ -160,6 +176,17 @@ export function AddProjectForm({
                 document, so the button is what shows one is already open. */}
             {browsing ? 'Browsing…' : 'Browse'}
           </Button>
+          {/* A path longer than its box, in full, so it can be checked by eye.
+              Hidden from a screen reader, which reads the box's whole value. */}
+          {cutOff && (
+            <span
+              className={styles.fullPath}
+              data-testid="full-path"
+              aria-hidden="true"
+            >
+              {path}
+            </span>
+          )}
         </span>
       </div>
       {showPicker && (

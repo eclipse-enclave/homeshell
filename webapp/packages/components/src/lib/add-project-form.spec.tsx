@@ -502,3 +502,57 @@ describe('AddProjectForm by keyboard', () => {
         expect(document.activeElement).toBe(add);
     });
 });
+
+describe('AddProjectForm with a path longer than its box', () => {
+    // jsdom lays nothing out, so the box is given the widths a browser would.
+    const boxWidths = (scrollWidth: number, clientWidth: number) => {
+        vi.spyOn(HTMLInputElement.prototype, 'scrollWidth', 'get').mockReturnValue(
+            scrollWidth
+        );
+        vi.spyOn(HTMLInputElement.prototype, 'clientWidth', 'get').mockReturnValue(
+            clientWidth
+        );
+    };
+    const LONG = '/home/someone/a-fairly-long-directory-name/my-sample-project';
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('shows the path in full under the box', () => {
+        boxWidths(420, 200);
+        render(<AddProjectForm onSubmit={vi.fn()} onCancel={vi.fn()} />);
+        fireEvent.change(screen.getByLabelText('Path'), { target: { value: LONG } });
+        expect(screen.getByTestId('full-path').textContent).toBe(LONG);
+    });
+
+    it('keeps it from a screen reader, which reads the box', () => {
+        boxWidths(420, 200);
+        render(<AddProjectForm onSubmit={vi.fn()} onCancel={vi.fn()} />);
+        fireEvent.change(screen.getByLabelText('Path'), { target: { value: LONG } });
+        expect(screen.getByTestId('full-path').getAttribute('aria-hidden')).toBe('true');
+    });
+
+    it('shows nothing more for a path that fits', () => {
+        boxWidths(200, 200);
+        render(<AddProjectForm onSubmit={vi.fn()} onCancel={vi.fn()} />);
+        fireEvent.change(screen.getByLabelText('Path'), { target: { value: '/tmp/a' } });
+        expect(screen.queryByTestId('full-path')).toBeNull();
+    });
+
+    it('follows the path a chooser fills in', async () => {
+        boxWidths(420, 200);
+        const pickNatively = vi
+            .fn()
+            .mockResolvedValue({ outcome: 'selected', path: LONG });
+        render(
+            <AddProjectForm
+                onSubmit={vi.fn()}
+                onCancel={vi.fn()}
+                pickNatively={pickNatively}
+            />
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Browse' }));
+        await waitFor(() =>
+            expect(screen.getByTestId('full-path').textContent).toBe(LONG)
+        );
+    });
+});

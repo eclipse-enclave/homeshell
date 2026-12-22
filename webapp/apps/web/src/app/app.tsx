@@ -335,6 +335,17 @@ export function App() {
                 <EmptyState
                   title="No projects yet"
                   hint="Add a project to get started."
+                  // No mnemonic: Alt+A is the sidebar button's.
+                  action={
+                    <Button
+                      variant="primary"
+                      onClick={addForm.show}
+                      disabled={Boolean(disabledReason)}
+                      title={disabledReason ?? 'Add a folder as a project'}
+                    >
+                      Add project
+                    </Button>
+                  }
                 />
               ) : (
                 <EmptyState

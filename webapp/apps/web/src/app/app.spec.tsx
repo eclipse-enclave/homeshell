@@ -304,6 +304,83 @@ describe('App', () => {
     });
   });
 
+  describe('with no projects', () => {
+    const renderEmpty = async () => {
+      render(
+        <AppProviders>
+          <App />
+        </AppProviders>,
+      );
+      act(() => {
+        eventSourceForUrl('/api/events').emit('state', { projects: [] });
+      });
+      await screen.findByText('daemon test');
+    };
+    const emptyStateButton = () =>
+      within(screen.getByRole('main')).getByRole('button', {
+        name: 'Add project',
+      }) as HTMLButtonElement;
+    const pathBox = () => screen.getByPlaceholderText('/path/to/project');
+
+    it('offers Add project where it says there are none', async () => {
+      await renderEmpty();
+      expect(screen.getByText('No projects yet')).toBeTruthy();
+      expect(emptyStateButton().disabled).toBe(false);
+    });
+
+    it('offers no button while it is still connecting', () => {
+      render(
+        <AppProviders>
+          <App />
+        </AppProviders>,
+      );
+      expect(screen.getByText('Connecting to the daemon…')).toBeTruthy();
+      expect(
+        within(screen.getByRole('main')).queryByRole('button'),
+      ).toBeNull();
+    });
+
+    it('opens the form on its path from that button', async () => {
+      await renderEmpty();
+      fireEvent.click(emptyStateButton());
+      expect(document.activeElement).toBe(pathBox());
+    });
+
+    it('gives focus back to that button on Escape', async () => {
+      await renderEmpty();
+      act(() => emptyStateButton().focus());
+      fireEvent.click(emptyStateButton());
+      fireEvent.keyDown(pathBox(), { key: 'Escape' });
+      await waitFor(() =>
+        expect(document.activeElement).toBe(emptyStateButton()),
+      );
+    });
+
+    it('leaves the letter to the sidebar button', async () => {
+      await renderEmpty();
+      expect(emptyStateButton().hasAttribute('data-mnemonic')).toBe(false);
+      expect(
+        screen
+          .getAllByRole('button', { name: 'Add project' })
+          .filter((button) => button.hasAttribute('data-mnemonic')),
+      ).toHaveLength(1);
+    });
+
+    it('disables that button with the sidebar one while the daemon is unreachable', async () => {
+      await renderEmpty();
+      act(() => {
+        eventSourceForUrl('/api/events').fail(FakeEventSource.CONNECTING);
+      });
+      await screen.findByText('daemon offline');
+      const buttons = screen.getAllByRole('button', {
+        name: 'Add project',
+      }) as HTMLButtonElement[];
+      expect(buttons).toHaveLength(2);
+      expect(buttons.map((button) => button.disabled)).toEqual([true, true]);
+      expect(emptyStateButton().title).toBe(buttons[0].title);
+    });
+  });
+
   it('opens and closes the new-workstream form', async () => {
     await renderApp();
     fireEvent.click(screen.getByRole('button', { name: 'New workstream' }));
