@@ -430,6 +430,11 @@ the agent's PTY and serves screen snapshots on a unix socket; the wire format is
 - **Polling.** Every refresh interval (a provider setting) each provider reads one bounded snapshot
   per session over the socket (`sbridge.Dump`), in parallel (`provider.Fanout`) with a
   per-read budget. Why: one hung bridge must not stall the tick.
+- **One terminal per session.** A second attach disconnects the first, so opening a session
+  first looks for the terminal already attached. The bridge names that process in its snapshot
+  (`terminal_pid`), and `terminal.Raise` brings its window forward by the process's controlling
+  terminal. Only Terminal.app can be asked for a tab by its terminal, so elsewhere, and for a
+  bridge started before it reported the process, a new window opens as before.
 - Before resuming a session, `Runtime.LocateElsewhere` checks recorded socket paths for a
   bridge still serving it. Why: never run a second copy of a live agent.
 - The bridge is Unix only, so on Windows HomeShell runs inside WSL ([Releases](DEV.md#releases)).
@@ -551,6 +556,85 @@ shortcuts such as Cmd+Q and Cmd+C only through menu items.
   the Dock menu, logout and AppleScript send.
 - The menu bar and Dock take their name and icon from `HomeShell.app`
   ([Releases](DEV.md#releases)), so a bare `homeshell-desktop` shows neither.
+
+### macOS notifications
+
+A daemon running from `HomeShell.app` posts native notifications through the shell beside it.
+Why: macOS gives a notification to the app bundle of the executable that posts it, and the
+daemon is a helper with no bundle of its own.
+
+```mermaid
+sequenceDiagram
+    participant D as Daemon (homeshell)
+    participant N as homeshell-desktop notify
+    participant M as macOS
+    participant S as Running shell
+    participant P as Page
+    D->>N: notify --title --body --sound, and the session
+    N->>M: may HomeShell notify? (asks the user once)
+    alt allowed
+        N->>M: post as org.eclipse.homeshell
+        N-->>D: exit 0
+    else turned off
+        N-->>D: exit 3, nothing shown
+    else cannot post
+        N-->>D: another status
+        D->>M: osascript display notification
+    end
+    alt the user clicked the notification
+        M->>S: clicked
+        S->>P: homeshell:notification-opened
+        P->>P: go to the session
+    else the user clicked Open Terminal
+        M->>S: button clicked
+        S->>D: homeshell session open
+    end
+    opt the user attends to the session
+        P->>D: viewed, or another action on the session
+        D->>N: notify --withdraw, and the session
+        N->>M: remove the session's notifications
+    end
+```
+
+- `daemon/internal/notify` `appNotifier` finds the shell: the daemon's own executable must sit
+  in `<name>.app/Contents/MacOS` next to `homeshell-desktop`. Any other daemon uses `osascript`.
+- `desktop/internal/notification` `Run` is the `notify` command and `Post` talks to the
+  notification center. The command opens no window and exits once macOS has the notification.
+- Status 3 means the user turned HomeShell's notifications off, and the daemon then posts
+  nothing. Why: `osascript` would show the notification anyway, under another app's name.
+- The shell's code signature must carry the bundle identifier, or macOS refuses the request
+  without asking the user. `packaging/macos/build-app.sh` signs the bundle for that
+  ([Releases](DEV.md#releases)).
+- `notification.Install` makes the running shell answer for the app's notifications. It shows
+  them while HomeShell is frontmost too. Why: macOS otherwise only lists them in Notification
+  Center, where a session that needs input goes unnoticed.
+- A notification about a session carries its project, workstream, and session IDs and its kind.
+  On a click, the running shell dispatches the window event `homeshell:notification-opened`
+  with those as its detail, and the page goes where a click on the same toast would
+  (`useOpenedNotification` in `webapp/apps/web`). Why an event: the shell holds no API token,
+  so it cannot ask the daemon to tell the page.
+- A notification about a session has an Open Terminal button. The running shell answers it
+  with `homeshell session open` (`desktop/internal/launch` `OpenTerminal`), which opens the
+  session's terminal as the row's Open action does, and HomeShell stays in the background.
+  Why the CLI and not the page: it works whatever the page is showing.
+- When the terminal will not open, HomeShell comes forward on the session instead
+  (`notification.Respond`), where Open says why.
+- A click that has to launch HomeShell only opens it: the event has no page to go to yet.
+- A notification about a session has the identifier
+  `homeshell.<project>.<workstream>.<session>.<kind>` (`notification` `identifierFor`), so a new
+  one replaces the last of its kind for that session. Why: an agent that stops and starts again
+  would otherwise stack them up in Notification Center.
+- The daemon withdraws a session's notifications once the user attends to the session
+  (`notify` `Monitor.Attended`): any successful action on it through the API, `POST {s}/viewed`
+  (which the page sends when a row expands and on a notification click), opening its shell or a
+  link it declares, and its leaving `waiting` for longer than the quiet period. A session that
+  goes away has its notifications withdrawn too. Why the quiet period: a quick return to
+  `waiting` posts nothing, so withdrawing at once would leave a waiting agent unannounced.
+  A notification due within the quiet period, such as the session finishing, withdraws first.
+- `homeshell-desktop notify --withdraw` removes the delivered notifications whose identifier
+  starts with the session's, and needs no permission. `DesktopNotifier` runs it at most once
+  between a session's notifications, and in order with that session's posts, so a withdrawal
+  never takes away a newer notification. One that `osascript` posted cannot be withdrawn.
 
 ## Self-update
 

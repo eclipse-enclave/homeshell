@@ -48,7 +48,7 @@ func (s *stubSessionProvider) SessionState(context.Context, SessionRef) (domain.
 	return domain.Session{}, nil
 }
 
-func (s *stubSessionProvider) Open(context.Context, SessionRef, string) (OpenResult, error) {
+func (s *stubSessionProvider) Open(context.Context, SessionRef, string, OpenOptions) (OpenResult, error) {
 	return OpenResult{}, nil
 }
 

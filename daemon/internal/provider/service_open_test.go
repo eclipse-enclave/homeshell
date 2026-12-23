@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -67,6 +68,8 @@ type containerProvider struct {
 	id       string
 	openErr  error
 	opened   []string // session IDs OpenShell was called with
+	titles   []string // the window titles Open and OpenShell were asked for
+	places   []string // the window places Open was given
 	sessions map[string]domain.Session
 }
 
@@ -90,7 +93,9 @@ func (c *containerProvider) SessionState(context.Context, provider.SessionRef) (
 	return domain.Session{}, nil
 }
 
-func (c *containerProvider) Open(context.Context, provider.SessionRef, string) (provider.OpenResult, error) {
+func (c *containerProvider) Open(_ context.Context, _ provider.SessionRef, _ string, opts provider.OpenOptions) (provider.OpenResult, error) {
+	c.titles = append(c.titles, opts.Window.Title)
+	c.places = append(c.places, opts.Window.Place)
 	return provider.OpenResult{}, nil
 }
 
@@ -98,8 +103,9 @@ func (c *containerProvider) DiscoverSessions(context.Context, provider.ProjectRe
 	return nil, nil
 }
 
-func (c *containerProvider) OpenShell(_ context.Context, ref provider.SessionRef) (provider.OpenResult, error) {
+func (c *containerProvider) OpenShell(_ context.Context, ref provider.SessionRef, opts provider.OpenOptions) (provider.OpenResult, error) {
 	c.opened = append(c.opened, ref.SessionID)
+	c.titles = append(c.titles, opts.Window.Title)
 	if c.openErr != nil {
 		return provider.OpenResult{}, c.openErr
 	}
@@ -159,6 +165,34 @@ func TestOpenWorkstreamSessionShellOpensThatSessionsContainer(t *testing.T) {
 	}
 	if launcher.calls != 0 {
 		t.Errorf("host terminal launched %d times; the provider owns this open", launcher.calls)
+	}
+}
+
+func TestOpenNamesTheWindowByTheSessionItsWorkstreamAndProject(t *testing.T) {
+	titled := session("sess-1", "enclave", domain.SessionRunning)
+	titled.Title = "Fix login"
+	untitled := session("sess-2", "enclave", domain.SessionIdle)
+	untitled.Title = ""
+	container := &containerProvider{id: "enclave"}
+	svc, _ := newOpenService(t, workstreamAt(t.TempDir(), titled, untitled), container)
+
+	for _, sessionID := range []string{"sess-1", "sess-2"} {
+		ref := provider.SessionRef{ProjectID: "p1", WorkstreamID: "ws-1", SessionID: sessionID}
+		if _, err := svc.Open(context.Background(), ref, "terminal"); err != nil {
+			t.Fatalf("Open(%s): %v", sessionID, err)
+		}
+	}
+	if _, err := svc.OpenWorkstream(context.Background(), provider.WorkstreamRef{ProjectID: "p1", WorkstreamID: "ws-1"},
+		domain.SessionShellModeFor("sess-1")); err != nil {
+		t.Fatalf("OpenWorkstream: %v", err)
+	}
+
+	want := []string{"Fix login · test · p1", "claude · test · p1", "Fix login (shell) · test · p1"}
+	if !slices.Equal(container.titles, want) {
+		t.Errorf("window titles = %q; want %q", container.titles, want)
+	}
+	if want := []string{"test · p1", "test · p1"}; !slices.Equal(container.places, want) {
+		t.Errorf("window places = %q; want %q", container.places, want)
 	}
 }
 
@@ -272,8 +306,8 @@ func TestOpenWorkstreamLaunchesAShellInTheWorkingDirectory(t *testing.T) {
 	if !strings.Contains(strings.Join(launcher.cmd, " "), dir) {
 		t.Errorf("launched command %q does not mention %q", launcher.cmd, dir)
 	}
-	if launcher.title != "test" {
-		t.Errorf("window title = %q; want the workstream name", launcher.title)
+	if launcher.title != "test · p1" {
+		t.Errorf("window title = %q; want the workstream and its project", launcher.title)
 	}
 }
 

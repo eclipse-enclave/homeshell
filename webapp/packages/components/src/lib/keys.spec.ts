@@ -1,14 +1,20 @@
 import type { KeyboardEvent } from 'react';
 import {
   ariaKeys,
+  deleteKey,
   formatKeys,
   isDeleteKey,
   isMac,
+  isModified,
+  isOpenKey,
+  isRenameKey,
+  openKey,
   isTextEntry,
   nextIndex,
   platformKeys,
+  renameKey,
 } from './keys';
-import { LIST_KEYS } from './list-navigation';
+import { listKeys } from './list-navigation';
 
 describe('formatKeys', () => {
   it.each([
@@ -19,6 +25,10 @@ describe('formatKeys', () => {
     ['arrowup', '↑', '↑'],
     ['escape', 'Esc', 'Esc'],
     ['mod+backspace', 'Ctrl+Backspace', '⌘⌫'],
+    ['delete', 'Delete', '⌦'],
+    ['enter', 'Enter', '↩'],
+    ['mod+o', 'Ctrl+O', '⌘O'],
+    ['mod+arrowdown', 'Ctrl+↓', '⌘↓'],
     ['mod+shift+`', 'Ctrl+Shift+`', '⇧⌘`'],
     ['ctrl+shift+`', 'Ctrl+Shift+`', '⌃⇧`'],
   ])('shows %s as %s, or %s on a Mac', (keys, others, mac) => {
@@ -53,14 +63,16 @@ describe('isMac', () => {
 });
 
 describe('isDeleteKey', () => {
-  const deleteKeys = LIST_KEYS.find((key) => key.label.startsWith('Delete'));
+  const deleteKeys = (mac: boolean) =>
+    listKeys(mac).find((key) => key.label.startsWith('Delete'));
 
   // What the list describes as deleting is what deletes, on either platform.
   it.each([
     ['elsewhere', false, ['Delete']],
     ['on a Mac', true, ['Delete', 'Meta+Backspace']],
   ])('takes the delete keys described %s', (_platform, mac, expected) => {
-    const described = (deleteKeys ? platformKeys(deleteKeys, mac) : []).map(
+    const help = deleteKeys(mac);
+    const described = (help ? platformKeys(help, mac) : []).map(
       (keys) => ariaKeys(keys, mac),
     );
     expect(described).toEqual(expected);
@@ -74,6 +86,18 @@ describe('isDeleteKey', () => {
   it('takes no Cmd+Backspace off a Mac', () => {
     const event = { key: 'Backspace', metaKey: true } as KeyboardEvent;
     expect(isDeleteKey(event, false)).toBe(false);
+  });
+
+  // A menu names one key: on a Mac Cmd+Backspace, as Finder's does.
+  it.each([
+    ['elsewhere', false, 'Delete'],
+    ['on a Mac', true, '⌘⌫'],
+  ])('is named by one of the keys described %s', (_platform, mac, shown) => {
+    expect(formatKeys(deleteKey(mac), mac)).toBe(shown);
+    const help = deleteKeys(mac);
+    expect(help && platformKeys(help, mac)).toContain(
+      deleteKey(mac),
+    );
   });
 });
 
@@ -125,4 +149,65 @@ describe('nextIndex', () => {
   it('goes nowhere among no items', () => {
     expect(nextIndex('Home', 0, 0)).toBeUndefined();
   });
+});
+
+type Press = Partial<
+  Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>
+>;
+const press = (event: Press) => event as KeyboardEvent;
+
+describe('isOpenKey', () => {
+  it.each<[string, boolean, boolean, Press]>([
+    ['Enter', true, false, { key: 'Enter' }],
+    ['Cmd+O', false, true, { key: 'o', metaKey: true }],
+    ['Cmd+O with Caps Lock', false, true, { key: 'O', metaKey: true }],
+    ['Cmd+Down', false, true, { key: 'ArrowDown', metaKey: true }],
+    ['Shift+Cmd+O', false, false, { key: 'o', metaKey: true, shiftKey: true }],
+    ['Ctrl+O', false, false, { key: 'o', ctrlKey: true }],
+    [
+      'Alt+Cmd+Down',
+      false,
+      false,
+      { key: 'ArrowDown', metaKey: true, altKey: true },
+    ],
+    ['Shift+Enter', false, false, { key: 'Enter', shiftKey: true }],
+  ])('takes %s elsewhere: %s, on a Mac: %s', (_name, others, mac, event) => {
+    expect(isOpenKey(press(event), false)).toBe(others);
+    expect(isOpenKey(press(event), true)).toBe(mac);
+  });
+});
+
+describe('isRenameKey', () => {
+  it.each<[string, boolean, boolean, Press]>([
+    ['F2', true, true, { key: 'F2' }],
+    ['Enter', false, true, { key: 'Enter' }],
+    ['Shift+F2', false, false, { key: 'F2', shiftKey: true }],
+    ['Cmd+Enter', false, false, { key: 'Enter', metaKey: true }],
+  ])('takes %s elsewhere: %s, on a Mac: %s', (_name, others, mac, event) => {
+    expect(isRenameKey(press(event), false)).toBe(others);
+    expect(isRenameKey(press(event), true)).toBe(mac);
+  });
+
+  // A button names one key: on a Mac Cmd+O, as Finder's File menu does.
+  it.each([
+    [false, 'Enter'],
+    [true, '⌘O'],
+  ])('names the open key, on a Mac: %s, as %s', (mac, shown) => {
+    expect(formatKeys(openKey(mac), mac)).toBe(shown);
+  });
+
+  // A menu names one key: on a Mac Return, as Finder's does.
+  it.each([
+    [false, 'F2'],
+    [true, '↩'],
+  ])('is named, on a Mac: %s, as %s', (mac, shown) => {
+    expect(formatKeys(renameKey(mac), mac)).toBe(shown);
+  });
+});
+
+// The list moves by the arrows: Cmd+Down must not reach it as one.
+it('counts Cmd+Down as modified, even on a Mac', () => {
+  expect(isModified(press({ key: 'ArrowDown', metaKey: true }), true)).toBe(
+    true,
+  );
 });

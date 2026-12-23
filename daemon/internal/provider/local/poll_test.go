@@ -461,7 +461,7 @@ func TestOpenDoesNotResumeAWedgedBridge(t *testing.T) {
 	p.term = &fakeTerminal{}
 	ref := createSession(t, p, "proj1", testDir)
 	rt.wedged[rt.starts[0].target] = true
-	if _, err := p.Open(context.Background(), ref, "terminal"); err != nil {
+	if _, err := p.Open(context.Background(), ref, "terminal", provider.OpenOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(rt.starts) != 1 {

@@ -61,37 +61,37 @@ func (s *Service) openWithEntry(id string) (settings.OpenWithEntry, error) {
 // openWithCommand runs one of the user's own entries on the workstream. The
 // launch is fire-and-forget: the daemon reports that the program started, not
 // what it did.
-func (s *Service) openWithCommand(ctx context.Context, ws domain.Workstream, entryID string) (OpenResult, error) {
+func (s *Service) openWithCommand(ctx context.Context, ref WorkstreamRef, ws domain.Workstream, entryID string) (OpenResult, error) {
 	entry, err := s.openWithEntry(entryID)
 	if err != nil {
 		return OpenResult{}, err
 	}
-	return s.runEntry(ctx, ws, entry)
+	return s.runEntry(ctx, ref, ws, entry)
 }
 
 // openDefault is the plain "Open": it runs the always-present terminal row
 // (settings.DefaultTerminalEntryID), falling back to a shell in the working
 // directory when the list has no such row.
-func (s *Service) openDefault(ctx context.Context, ws domain.Workstream) (OpenResult, error) {
+func (s *Service) openDefault(ctx context.Context, ref WorkstreamRef, ws domain.Workstream) (OpenResult, error) {
 	entry, err := s.openWithEntry(settings.DefaultTerminalEntryID)
 	if err != nil {
-		return s.openWorkingDir(ctx, ws)
+		return s.openWorkingDir(ctx, ref, ws)
 	}
-	return s.runEntry(ctx, ws, entry)
+	return s.runEntry(ctx, ref, ws, entry)
 }
 
 // runEntry performs one entry's hand-off on the workstream.
-func (s *Service) runEntry(ctx context.Context, ws domain.Workstream, entry settings.OpenWithEntry) (OpenResult, error) {
+func (s *Service) runEntry(ctx context.Context, ref WorkstreamRef, ws domain.Workstream, entry settings.OpenWithEntry) (OpenResult, error) {
 	// An empty command is a shell in the working directory on this host, even
 	// when a session runs in a container: its shell is a mode of its own.
 	if entry.Command == "" {
-		return s.openWorkingDir(ctx, ws)
+		return s.openWorkingDir(ctx, ref, ws)
 	}
 	dir, err := s.materializedDir(ws)
 	if err != nil {
 		return OpenResult{}, err
 	}
-	if err := s.launchEntry(ctx, entry, dir, ws.Name); err != nil {
+	if err := s.launchEntry(ctx, entry, dir, s.windowTitle(ref.ProjectID, ws, entry.Label)); err != nil {
 		return OpenResult{}, fmt.Errorf("%w: %s: %v", ErrOpenWithFailed, entry.Label, err)
 	}
 	data, err := json.Marshal(map[string]string{

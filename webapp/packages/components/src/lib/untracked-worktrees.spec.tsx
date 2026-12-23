@@ -178,6 +178,25 @@ describe('UntrackedWorktrees', () => {
       expect(onAdd).toHaveBeenCalledWith('/work/loose');
     });
 
+    // Return has nothing to rename here, so on a Mac it still adds the row,
+    // as do the Mac's open keys.
+    it.each([
+      ['Enter', { key: 'Enter' }],
+      ['Cmd+O', { key: 'o', metaKey: true }],
+      ['Cmd+Down', { key: 'ArrowDown', metaKey: true }],
+    ])('%s on a row adds it on a Mac', (_name, press) => {
+      const userAgent = vi
+        .spyOn(navigator, 'userAgent', 'get')
+        .mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+      const { onAdd, fold } = renderFold();
+      fireEvent.keyDown(fold, { key: 'ArrowRight' });
+      const added = !fireEvent.keyDown(row('loose'), press);
+      userAgent.mockRestore();
+      expect(added).toBe(true);
+      expect(onAdd).toHaveBeenCalledTimes(1);
+      expect(onAdd).toHaveBeenCalledWith('/work/loose');
+    });
+
     it.each([
       ['the fold', 'untracked-worktrees', [0, -1, -1], []],
       ['a row', 'untracked:/work/loose', [-1, -1, 0], ['loose']],

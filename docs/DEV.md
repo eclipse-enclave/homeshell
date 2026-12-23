@@ -467,8 +467,10 @@ A release contains:
 - Archives, Linux packages and macOS app bundles include `LICENSE`, `NOTICE.md`,
   `THIRD-PARTY-NOTICES.txt` and the Herdr license under `licenses/herdr/LICENSE`. Linux packages
   install these under `/usr/share/doc/homeshell`; macOS apps use `Contents/Resources`.
-- macOS artifacts are unsigned, so Gatekeeper blocks the first open (`TODO(signing)` in
-  `packaging/macos/build-app.sh`).
+- macOS apps are signed ad hoc by `packaging/macos/build-app.sh`, with no Developer ID and no
+  notarization, so Gatekeeper blocks the first open (`TODO(signing)` in that script). Why sign
+  at all: [macOS notifications](ARCHITECTURE.md#macos-notifications) need the shell's signature
+  to carry the bundle identifier.
 - `packaging/macos/build-app.sh` assembles `HomeShell.app` for both `make dmg` and
   `make app-macos`; `make dmg` then wraps it in a disk image with an `/Applications` link.
 - The macOS app runs on macOS 13 or later (`MACOS_MIN` in the `Makefile`), and `build-app.sh`

@@ -117,6 +117,56 @@ describe('ProjectList', () => {
     expect(onSelect).toHaveBeenCalledWith('p2');
   });
 
+  it('keeps one tab stop, on the selected project', () => {
+    render(
+      <ProjectList projects={projects} selectedId="p2" onSelect={vi.fn()} />,
+    );
+    expect(screen.getByRole('button', { name: /alpha/ }).tabIndex).toBe(-1);
+    expect(screen.getByRole('button', { name: /beta/ }).tabIndex).toBe(0);
+  });
+
+  it('puts the tab stop on the first project while none is selected', () => {
+    render(
+      <ProjectList projects={projects} selectedId={null} onSelect={vi.fn()} />,
+    );
+    expect(screen.getByRole('button', { name: /alpha/ }).tabIndex).toBe(0);
+    expect(screen.getByRole('button', { name: /beta/ }).tabIndex).toBe(-1);
+  });
+
+  it.each([
+    ['ArrowDown', 'p1', /beta/, 'p2'],
+    ['ArrowUp', 'p2', /alpha/, 'p1'],
+    ['End', 'p1', /beta/, 'p2'],
+    ['Home', 'p2', /alpha/, 'p1'],
+  ])('%s selects and focuses another project', (key, from, name, to) => {
+    const onSelect = vi.fn();
+    render(
+      <ProjectList projects={projects} selectedId={from} onSelect={onSelect} />,
+    );
+    const current = screen.getByRole('button', { current: true });
+    current.focus();
+    fireEvent.keyDown(current, { key });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name }));
+    expect(onSelect).toHaveBeenCalledWith(to);
+  });
+
+  it.each([
+    ['ArrowUp', 'p1', {}],
+    ['ArrowDown', 'p2', {}],
+    ['ArrowDown', 'p1', { shiftKey: true }],
+    ['ArrowDown', 'p1', { altKey: true }],
+  ])('%s from %s with %o selects nothing', (key, from, modifiers) => {
+    const onSelect = vi.fn();
+    render(
+      <ProjectList projects={projects} selectedId={from} onSelect={onSelect} />,
+    );
+    const current = screen.getByRole('button', { current: true });
+    current.focus();
+    fireEvent.keyDown(current, { key, ...modifiers });
+    expect(document.activeElement).toBe(current);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it('shows an empty hint without projects', () => {
     render(<ProjectList projects={[]} selectedId={null} onSelect={vi.fn()} />);
     expect(screen.getByText('No projects yet.')).toBeTruthy();

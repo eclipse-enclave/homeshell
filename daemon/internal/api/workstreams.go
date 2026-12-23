@@ -37,7 +37,7 @@ func init() {
 		return workstreamNoteHandler(d)
 	})
 	register("POST /api/projects/{projectId}/workstreams/{workstreamId}/sessions/{sessionId}/open", func(d Deps) http.HandlerFunc {
-		return openSessionHandler(d)
+		return attending(d, openSessionHandler(d))
 	})
 }
 
@@ -222,6 +222,7 @@ func openWorkstreamHandler(d Deps) http.HandlerFunc {
 			writeProviderError(writer, err)
 			return
 		}
+		attendOpened(d, res)
 		writeJSON(writer, http.StatusOK, res)
 	}
 }
@@ -254,6 +255,7 @@ func openWorkstreamWithHandler(d Deps) http.HandlerFunc {
 			writeProviderError(writer, err)
 			return
 		}
+		attendOpened(d, res)
 		writeJSON(writer, http.StatusOK, res)
 	}
 }
@@ -311,5 +313,13 @@ func removeWorkstreamHandler(d Deps) http.HandlerFunc {
 			return
 		}
 		writer.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// attendOpened reports attention to the session a workstream open used, if it
+// opened one session's shell or link.
+func attendOpened(d Deps, res provider.OpenResult) {
+	if d.Attend != nil && res.Session != nil {
+		d.Attend(*res.Session)
 	}
 }

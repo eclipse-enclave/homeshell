@@ -1,3 +1,4 @@
+import { formatKeys } from './keys';
 import { cx } from './cx';
 import { MNEMONICS, mnemonicProps, useMnemonicHandler } from './mnemonic';
 import styles from './renamable-title.module.css';
@@ -9,8 +10,8 @@ export interface RenamableTitleOptions {
   onRename: () => void;
   /** Why it cannot be renamed right now; set, the title says so and does nothing. */
   disabledReason?: string;
-  /** Whether F2 renames it too, which the tooltip then names. */
-  f2?: boolean;
+  /** A key that renames it too, which the tooltip then names. */
+  renameKey?: string;
   /** The title's own class, which the props returned carry. */
   className?: string;
 }
@@ -31,7 +32,7 @@ export function useRenamableTitle<T extends HTMLElement>({
   name,
   onRename,
   disabledReason,
-  f2 = false,
+  renameKey,
   className,
 }: RenamableTitleOptions) {
   const disabled = Boolean(disabledReason);
@@ -44,7 +45,7 @@ export function useRenamableTitle<T extends HTMLElement>({
     className: disabled ? className : cx(className, styles.renamable),
     title: disabled
       ? `${name}\n\n${disabledReason}`
-      : `${name}\n\nDouble-click to rename${f2 ? ' (or press F2)' : ''}`,
+      : `${name}\n\nDouble-click to rename${renameKey ? ` (or press ${formatKeys(renameKey)})` : ''}`,
     onDoubleClick: disabled ? undefined : onRename,
     ...mnemonicProps(disabled ? undefined : MNEMONICS.rename),
   };

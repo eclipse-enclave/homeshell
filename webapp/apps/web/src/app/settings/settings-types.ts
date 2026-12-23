@@ -79,6 +79,8 @@ export interface Settings {
     emulator: string;
     /** The `custom` template: a shell line in which `{command}` stands for the shell-quoted command to run. */
     command: string;
+    /** The profile windows open with, of an emulator that lists `profiles`; `''` is its own default. */
+    profile: string;
   };
 }
 
@@ -131,7 +133,7 @@ export const DEFAULT_SETTINGS: Settings = {
       { id: 'terminal', label: 'Terminal', command: '', inTerminal: true, fixed: true },
     ],
   },
-  terminal: { emulator: 'auto', command: '' },
+  terminal: { emulator: 'auto', command: '', profile: '' },
 };
 
 /** The effective default value of a `Defaultable`: last used when enabled and recorded, else the fixed value. */

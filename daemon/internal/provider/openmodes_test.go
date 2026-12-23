@@ -13,7 +13,7 @@ import (
 // declares a browser-openable link.
 type shellStub struct{ stubSessionProvider }
 
-func (s *shellStub) OpenShell(context.Context, SessionRef) (OpenResult, error) {
+func (s *shellStub) OpenShell(context.Context, SessionRef, OpenOptions) (OpenResult, error) {
 	return OpenResult{}, nil
 }
 

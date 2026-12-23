@@ -134,14 +134,35 @@ there is kept.
 Which terminal emulator every window the daemon opens comes up in: session attach, workstream
 shell, and "open with" entries that run in a terminal.
 
+A window's title says what it holds and where that sits, most specific first:
+
+| Window | Title |
+|---|---|
+| Session | `<session> · <workstream> · <project>`, the session by its title or else its agent |
+| Shell in a session's container | The same, with ` (shell)` after the session |
+| Workstream shell | `<workstream> · <project>` |
+| "Open with" entry | `<entry label> · <workstream> · <project>` |
+
+A workstream named as its project is said once. A session's window then follows the agent: each
+title the agent sets takes the session's part, and the workstream and project stay after it.
+
 | Key | Default | Effect |
 |---|---|---|
 | `terminal.emulator` | `auto` | `auto`, `custom`, or the ID of an emulator listed for this platform |
 | `terminal.command` | `""` | For `custom`: a shell line with `{command}` where the command goes |
+| `terminal.profile` | `""` | The emulator profile windows open with; empty is its default |
 
 - `auto` uses `$TERMINAL` when it is on `PATH` (not on macOS), else the first installed emulator.
+- Opening a session that already has a terminal attached brings that window forward instead of
+  opening another, when the terminal runs in Terminal.app. In any other emulator a new window
+  opens and the earlier one is disconnected
+  ([Session bridge](ARCHITECTURE.md#session-bridge)).
 - The settings page lists the emulators for this platform and marks which are installed.
 - Windows opened with `custom` have no title.
+- `terminal.profile` applies to Terminal on macOS, the one emulator that lists profiles. A
+  profile Terminal no longer has leaves the window in its default one. Why a profile: Terminal
+  composes a window's title from its profile's settings, so a profile of HomeShell's own can
+  show only the title HomeShell gives the window.
 
 ### Notifications
 
@@ -160,6 +181,14 @@ shell, and "open with" entries that run in a terminal.
 - `quietSeconds` ranges from 0 (off) to 3600. Why: state is read off the terminal screen and
   can flicker, and each flicker would otherwise notify.
 - Picking a style or sound on the settings page sends a test notification or plays the sound.
+- On macOS, the desktop app posts native notifications as HomeShell: they carry its name and
+  icon, and clicking one brings HomeShell forward and shows the session it is about. Its Open
+  Terminal button opens the session's terminal instead and leaves HomeShell where it is. macOS
+  asks once whether to allow them, and shows none while they are turned off for HomeShell in
+  System Settings.
+- A daemon started outside the app on macOS posts through `osascript`, so its notifications
+  belong to Script Editor
+  ([macOS notifications](ARCHITECTURE.md#macos-notifications)).
 
 ## Log level
 

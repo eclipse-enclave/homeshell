@@ -11,6 +11,7 @@ import { settingsSaved, withSettingsLock } from '../settings-lock';
 interface TerminalChoice {
   emulator: string;
   command: string;
+  profile: string;
 }
 
 /** The next successful settings write whose terminal choice satisfies `carries`. */
@@ -135,6 +136,65 @@ test('Automatic names a $TERMINAL the list does not know', async ({ page }) => {
   await expect(
     page.getByText(/None of the emulators listed here is installed/),
   ).toHaveCount(0);
+});
+
+// Listed for the emulator Automatic opens, which a stub makes one with
+// profiles on any platform.
+test('a profile of the emulator is offered, and persists across a reload', async ({
+  page,
+}) => {
+  await page.route('**/api/terminal-emulators', (route) =>
+    route.fulfill({
+      json: {
+        automatic: 'Terminal',
+        emulators: [
+          {
+            id: 'terminal',
+            label: 'Terminal',
+            installed: true,
+            profiles: ['Basic', 'HomeShell'],
+          },
+        ],
+      },
+    }),
+  );
+  await withSettingsLock(async () => {
+    await openCategory(page);
+    const profile = page.getByLabel('Profile');
+    try {
+      await expect(profile.getByRole('option')).toHaveText([
+        'Default profile',
+        'Basic',
+        'HomeShell',
+      ]);
+      const written = saved(page, (terminal) => terminal.profile === 'HomeShell');
+      await profile.selectOption('HomeShell');
+      await written;
+
+      await page.reload();
+      await expect(page.getByLabel('Profile')).toHaveValue('HomeShell');
+    } finally {
+      const restored = saved(page, (terminal) => terminal.profile === '');
+      await page.getByLabel('Profile').selectOption('');
+      await restored;
+    }
+  });
+});
+
+test('no profile is offered for an emulator that lists none', async ({ page }) => {
+  await page.route('**/api/terminal-emulators', (route) =>
+    route.fulfill({
+      json: {
+        automatic: 'kitty',
+        emulators: [
+          { id: 'kitty', label: 'kitty', installed: true },
+          { id: 'foot', label: 'foot', installed: false },
+        ],
+      },
+    }),
+  );
+  await openCategory(page);
+  await expect(page.getByLabel('Profile')).toHaveCount(0);
 });
 
 test('a list the daemon cannot give is reported, not left out', async ({

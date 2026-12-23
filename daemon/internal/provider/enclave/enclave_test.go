@@ -465,24 +465,68 @@ func TestSessionSchemasFallback(t *testing.T) {
 
 type fakeLauncher struct {
 	launched [][]string
+	titles   []string
+	// windows holds the processes whose window can be raised; raised records
+	// every process Raise was asked about.
+	windows map[int]bool
+	raised  []int
 }
 
-func (f *fakeLauncher) Launch(_ context.Context, cmd []string, _ string) error {
+func (f *fakeLauncher) Launch(_ context.Context, cmd []string, title string) error {
 	f.launched = append(f.launched, cmd)
+	f.titles = append(f.titles, title)
 	return nil
 }
 
-// Focus is unused here: Enclave attaches a fresh terminal on every open (it has
-// no way to ask a container whether one is already attached — GAP), so nothing
-// asks for a window to be raised.
-func (f *fakeLauncher) Focus(context.Context, string) error { return nil }
+func (f *fakeLauncher) Raise(_ context.Context, pid int) bool {
+	f.raised = append(f.raised, pid)
+	return f.windows[pid]
+}
+
+// Open brings forward the terminal already attached to the session, and opens
+// another only when there is none it can bring forward.
+func TestOpenRaisesTheTerminalAlreadyAttached(t *testing.T) {
+	tests := []struct {
+		name         string
+		attached     int
+		windows      map[int]bool
+		wantRaised   []int
+		wantLaunches int
+	}{
+		{name: "no terminal attached", wantLaunches: 1},
+		{name: "an attached terminal whose window comes forward", attached: 4711, windows: map[int]bool{4711: true}, wantRaised: []int{4711}},
+		{name: "an attached terminal with no window to raise", attached: 4711, wantRaised: []int{4711}, wantLaunches: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, _, bridge, project := bridgeProvider(t)
+			created := createBridge(t, p, project)
+			bridge.mu.Lock()
+			bridge.snap.TerminalPID = tt.attached
+			bridge.mu.Unlock()
+			launcher := &fakeLauncher{windows: tt.windows}
+			p.term = launcher
+
+			result, err := p.Open(context.Background(), provider.SessionRef{ProjectID: project.ID, SessionID: created.ID}, "terminal", provider.OpenOptions{})
+			if err != nil || result.Mode != "terminal" {
+				t.Fatalf("open=%v err=%v", result, err)
+			}
+			if !slices.Equal(launcher.raised, tt.wantRaised) {
+				t.Errorf("raised %v, want %v", launcher.raised, tt.wantRaised)
+			}
+			if len(launcher.launched) != tt.wantLaunches {
+				t.Errorf("terminal launches = %d, want %d", len(launcher.launched), tt.wantLaunches)
+			}
+		})
+	}
+}
 
 func TestOpenTerminal(t *testing.T) {
 	p, _, bridge, project := bridgeProvider(t)
 	created := createBridge(t, p, project)
 	launcher := &fakeLauncher{}
 	p.term = launcher
-	result, err := p.Open(context.Background(), provider.SessionRef{ProjectID: project.ID, SessionID: created.ID}, "terminal")
+	result, err := p.Open(context.Background(), provider.SessionRef{ProjectID: project.ID, SessionID: created.ID}, "terminal", provider.OpenOptions{})
 	if err != nil || result.Mode != "terminal" {
 		t.Fatalf("open=%v err=%v", result, err)
 	}
@@ -506,7 +550,7 @@ func TestOpenIDESessionOpensTheIDE(t *testing.T) {
 			launcher := &fakeLauncher{}
 			p.term = launcher
 
-			result, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "proj1", WorkstreamID: "w", SessionID: container}, "terminal")
+			result, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "proj1", WorkstreamID: "w", SessionID: container}, "terminal", provider.OpenOptions{})
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
@@ -533,7 +577,7 @@ func TestOpenIDESessionReportsAFailedIDE(t *testing.T) {
 	}}
 	p := storedProject(t, cli, "proj1", "/proj")
 
-	_, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "proj1", SessionID: container}, "terminal")
+	_, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "proj1", SessionID: container}, "terminal", provider.OpenOptions{})
 	if err == nil || !strings.Contains(err.Error(), "IDE not installed") {
 		t.Fatalf("Open error = %v, want the IDE's failure", err)
 	}
@@ -547,7 +591,7 @@ func TestOpenIDESessionThatEndedIsStopped(t *testing.T) {
 	}}
 	p := storedProject(t, cli, "proj1", "/proj")
 
-	_, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "proj1", SessionID: container}, "terminal")
+	_, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "proj1", SessionID: container}, "terminal", provider.OpenOptions{})
 	if !errors.Is(err, provider.ErrSessionStopped) {
 		t.Errorf("Open error = %v, want ErrSessionStopped", err)
 	}
@@ -569,7 +613,7 @@ func TestOpenIDESessionChecksTheProject(t *testing.T) {
 			p := storedProject(t, cli, "proj1", "/proj")
 
 			_, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "other", SessionID: container},
-				"terminal")
+				"terminal", provider.OpenOptions{})
 			if err == nil || !strings.Contains(err.Error(), `unknown project "other"`) {
 				t.Errorf("Open error = %v, want the unknown project", err)
 			}
@@ -582,9 +626,55 @@ func TestOpenIDESessionChecksTheProject(t *testing.T) {
 
 func TestOpenUnsupportedMode(t *testing.T) {
 	p := newForTest(t, &fakeCLI{available: true})
-	_, err := p.Open(context.Background(), provider.SessionRef{}, "ide")
+	_, err := p.Open(context.Background(), provider.SessionRef{}, "ide", provider.OpenOptions{})
 	if err == nil {
 		t.Fatal("expected error for unsupported mode")
+	}
+}
+
+func TestOpenAndOpenShellTitleTheWindowAsAskedOrByTheContainer(t *testing.T) {
+	p, _, _, project := bridgeProvider(t)
+	created := createBridge(t, p, project)
+	launcher := &fakeLauncher{}
+	p.term = launcher
+	ref := provider.SessionRef{ProjectID: project.ID, SessionID: created.ID}
+	asked := provider.OpenOptions{Window: provider.Window{Title: "Fix login · auth · homeshell"}}
+
+	for _, open := range []func(context.Context, provider.SessionRef, provider.OpenOptions) (provider.OpenResult, error){
+		func(ctx context.Context, ref provider.SessionRef, opts provider.OpenOptions) (provider.OpenResult, error) {
+			return p.Open(ctx, ref, "terminal", opts)
+		},
+		p.OpenShell,
+	} {
+		for _, opts := range []provider.OpenOptions{{}, asked} {
+			if _, err := open(context.Background(), ref, opts); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	want := []string{created.ID, asked.Window.Title, created.ID, asked.Window.Title}
+	if !slices.Equal(launcher.titles, want) {
+		t.Errorf("window titles = %q, want %q", launcher.titles, want)
+	}
+}
+
+func TestOpenAttachesWithThePlaceOfTheSession(t *testing.T) {
+	p, _, bridge, project := bridgeProvider(t)
+	created := createBridge(t, p, project)
+	launcher := &fakeLauncher{}
+	p.term = launcher
+	ref := provider.SessionRef{ProjectID: project.ID, SessionID: created.ID}
+	placed := provider.OpenOptions{Window: provider.Window{Place: "auth · homeshell"}}
+
+	if _, err := p.Open(context.Background(), ref, "terminal", placed); err != nil {
+		t.Fatal(err)
+	}
+
+	attach := append(bridge.AttachCommand(bridgeTarget(created.ID)), "--place", "auth · homeshell")
+	want := terminal.HoldOnFailure(attach...)
+	if len(launcher.launched) != 1 || !slices.Equal(launcher.launched[0], want) {
+		t.Errorf("launched = %q, want [%q]", launcher.launched, want)
 	}
 }
 
@@ -613,7 +703,7 @@ func TestOpenShellExecsAShellInTheContainer(t *testing.T) {
 
 	res, err := p.OpenShell(context.Background(), provider.SessionRef{
 		ProjectID: "proj1", WorkstreamID: "w", SessionID: container,
-	})
+	}, provider.OpenOptions{})
 	if err != nil {
 		t.Fatalf("OpenShell: %v", err)
 	}
@@ -662,7 +752,7 @@ func TestExecRunsFromTheSessionsOwnDirectory(t *testing.T) {
 			p.term = fl
 			ref := provider.SessionRef{ProjectID: "proj1", WorkstreamID: "w", SessionID: container}
 
-			if _, err := p.OpenShell(context.Background(), ref); err != nil {
+			if _, err := p.OpenShell(context.Background(), ref, provider.OpenOptions{}); err != nil {
 				t.Fatalf("OpenShell: %v", err)
 			}
 			want := terminal.HoldOnStartupFailureIn(tc.want, "enclave", "exec", "--name", container, "--tool", "claude", "--", "bash")
@@ -683,7 +773,7 @@ func TestOpenShellReportsNoEnvironmentWhenTheContainerIsGone(t *testing.T) {
 
 	_, err := p.OpenShell(context.Background(), provider.SessionRef{
 		ProjectID: "proj1", WorkstreamID: "w", SessionID: "enclave-claude-gone-1",
-	})
+	}, provider.OpenOptions{})
 	if !errors.Is(err, provider.ErrNoShellEnvironment) {
 		t.Errorf("error = %v, want ErrNoShellEnvironment", err)
 	}

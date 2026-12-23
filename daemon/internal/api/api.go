@@ -70,6 +70,9 @@ type Deps struct {
 	// Notifications is the hub the SSE stream relays in-app notifications from.
 	// Required: GET /api/events subscribes to it.
 	Notifications *notify.Hub
+	// Attend reports that the user acted on a session, so that its native
+	// notifications can go (notify.Monitor.Attended). May be nil.
+	Attend func(provider.SessionRef)
 	// NotifyTester delivers the settings page's test notification
 	// (POST /api/notifications/test) through the same channels a real one uses,
 	// so a user can see a style before an agent needs them. May be nil in tests

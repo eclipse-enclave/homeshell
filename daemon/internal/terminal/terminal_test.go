@@ -42,7 +42,7 @@ func TestDarwinScriptEscaping(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			script := darwinScript(tt.cmd, "")
+			script := darwinScript(tt.cmd, "", "")
 			wantLine := `do script "` + tt.want + `"`
 			if !strings.Contains(script, wantLine) {
 				t.Errorf("script does not contain %q\nfull script:\n%s", wantLine, script)
@@ -84,7 +84,7 @@ func TestDarwinScriptTitle(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			script := darwinScript(tt.cmd, tt.title)
+			script := darwinScript(tt.cmd, tt.title, "")
 			titleLine := `set custom title of newTab to "`
 			if tt.title == "" {
 				if strings.Contains(script, titleLine) {
@@ -100,6 +100,125 @@ func TestDarwinScriptTitle(t *testing.T) {
 				t.Errorf("script does not contain %q\nfull script:\n%s", wantLine, script)
 			}
 		})
+	}
+}
+
+// A profile is applied to the tab the script opened, and one Terminal does not
+// have leaves the window as it opened rather than failing the script.
+func TestDarwinScriptProfile(t *testing.T) {
+	cmd := []string{"tmux", "attach", "-t", "hs-1"}
+	profileLine := "set current settings of newTab to settings set \""
+	tests := []struct {
+		name, title, profile string
+		wantProfile          string // as escaped in the script; "" means no profile line
+	}{
+		{name: "no profile leaves the default", title: "feature/x"},
+		{name: "a profile is set", title: "feature/x", profile: "HomeShell", wantProfile: "HomeShell"},
+		{name: "a profile is set on an untitled window", profile: "HomeShell", wantProfile: "HomeShell"},
+		{name: "a profile name is escaped", title: "feature/x", profile: `My "own" \ profile`, wantProfile: `My \"own\" \\ profile`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			script := darwinScript(cmd, tt.title, tt.profile)
+			if tt.wantProfile == "" {
+				if strings.Contains(script, profileLine) {
+					t.Errorf("expected no profile line\nfull script:\n%s", script)
+				}
+				return
+			}
+			want := "\ttry\n\t\t" + profileLine + tt.wantProfile + "\"\n\tend try\n"
+			if !strings.Contains(script, want) {
+				t.Errorf("script does not contain %q\nfull script:\n%s", want, script)
+			}
+			if !strings.Contains(script, `set newTab to do script "`) {
+				t.Errorf("the script has no tab to set the profile on\nfull script:\n%s", script)
+			}
+			if (tt.title != "") != strings.Contains(script, "set custom title of newTab") {
+				t.Errorf("title line present = %v, want %v\nfull script:\n%s", tt.title == "", tt.title != "", script)
+			}
+		})
+	}
+}
+
+func TestWindowCommandOpensTerminalAppWithTheChosenProfile(t *testing.T) {
+	for _, emulator := range []string{Auto, "terminal"} {
+		got, err := windowCommand("darwin", Preference{Emulator: emulator, Profile: "HomeShell"}, []string{"bash"}, "my ws")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 3 || !strings.Contains(got[2], `settings set "HomeShell"`) {
+			t.Errorf("%s: windowCommand = %q; want the profile in the script", emulator, got)
+		}
+	}
+}
+
+func TestPlistDictKeys(t *testing.T) {
+	const exported = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Default Window Settings</key>
+	<string>Basic</string>
+	<key>NSWindow Frame</key>
+	<dict>
+		<key>Window Settings</key>
+		<string>a decoy one level down</string>
+	</dict>
+	<key>Window Settings</key>
+	<dict>
+		<key>Pro</key>
+		<dict>
+			<key>name</key>
+			<string>Pro</string>
+			<key>Font</key>
+			<data>YnBsaXN0</data>
+		</dict>
+		<key>Basic</key>
+		<dict>
+			<key>name</key>
+			<string>Basic</string>
+		</dict>
+		<key>Red &amp; Sands</key>
+		<dict/>
+	</dict>
+	<key>Startup Window Settings</key>
+	<string>Basic</string>
+</dict>
+</plist>`
+	tests := []struct {
+		name, plist, key string
+		want             []string
+	}{
+		{"the profiles, sorted", exported, "Window Settings", []string{"Basic", "Pro", "Red & Sands"}},
+		{"a key that is no dictionary", exported, "Default Window Settings", nil},
+		{"a missing key", exported, "No Such Key", nil},
+		{"no property list", "not a plist", "Window Settings", nil},
+		{"a truncated one", exported[:len(exported)/2], "Window Settings", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := plistDictKeys(strings.NewReader(tt.plist), tt.key); !slices.Equal(got, tt.want) {
+				t.Errorf("plistDictKeys = %q; want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// Only an emulator that has profiles lists any, so a client can tell which
+// one the profile preference applies to.
+func TestEmulatorsListTheProfilesOfTerminalApp(t *testing.T) {
+	original := terminalAppProfiles
+	terminalAppProfiles = func() []string { return []string{"Basic", "HomeShell"} }
+	t.Cleanup(func() { terminalAppProfiles = original })
+
+	mac := emulatorsOn("darwin").Emulators
+	if len(mac) != 1 || mac[0].ID != "terminal" || !slices.Equal(mac[0].Profiles, []string{"Basic", "HomeShell"}) {
+		t.Errorf("macOS emulators = %+v; want Terminal with its profiles", mac)
+	}
+	for _, emulator := range emulatorsOn("linux").Emulators {
+		if emulator.Profiles != nil {
+			t.Errorf("%s lists profiles %q", emulator.ID, emulator.Profiles)
+		}
 	}
 }
 
@@ -226,7 +345,7 @@ func TestEmulatorArgv(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s is not in the Linux table", tt.id)
 			}
-			got := candidate.argv("/usr/bin/"+tt.id, cmd, tt.title)
+			got := candidate.argv("/usr/bin/"+tt.id, cmd, tt.title, "")
 			want := append(append([]string{"/usr/bin/" + tt.id}, tt.want...), cmd...)
 			if !slices.Equal(got, want) {
 				t.Errorf("argv = %q; want %q", got, want)
@@ -308,7 +427,7 @@ func TestAutoCommand(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := fakeEmulators(t, tt.installed...)
 			t.Setenv("TERMINAL", tt.terminal)
-			got, err := autoCommand("linux", cmd, "t")
+			got, err := autoCommand("linux", cmd, "t", "")
 			if tt.wantErr != "" {
 				assertErrorContains(t, err, tt.wantErr)
 				return
@@ -327,7 +446,7 @@ func TestAutoCommand(t *testing.T) {
 func TestAutoCommandMatchesAPathInTerminalOnItsBaseName(t *testing.T) {
 	dir := fakeEmulators(t, "kitty")
 	t.Setenv("TERMINAL", filepath.Join(dir, "kitty"))
-	got, err := autoCommand("linux", []string{"bash"}, "")
+	got, err := autoCommand("linux", []string{"bash"}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +459,7 @@ func TestAutoCommandMatchesAPathInTerminalOnItsBaseName(t *testing.T) {
 func TestAutoCommandOnMacOSOpensTerminalApp(t *testing.T) {
 	fakeEmulators(t, "kitty")
 	t.Setenv("TERMINAL", "kitty")
-	got, err := autoCommand("darwin", []string{"bash"}, "")
+	got, err := autoCommand("darwin", []string{"bash"}, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -699,5 +818,26 @@ func TestShellInResolvesAMissingShell(t *testing.T) {
 	cmd := ShellIn("/proj")
 	if strings.Contains(cmd[2], "homeshell-no-such-shell") {
 		t.Errorf("script = %q; want the missing shell resolved away", cmd[2])
+	}
+}
+
+func TestWindowTitle(t *testing.T) {
+	tests := []struct {
+		name  string
+		parts []string
+		want  string
+	}{
+		{"most specific first", []string{"Fix login", "auth", "homeshell"}, "Fix login · auth · homeshell"},
+		{"empty parts are left out", []string{"", "auth", " ", "homeshell"}, "auth · homeshell"},
+		{"parts are trimmed", []string{" auth ", "homeshell"}, "auth · homeshell"},
+		{"a part that repeats the one before is said once", []string{"homeshell", "homeshell"}, "homeshell"},
+		{"nothing to say", []string{"", ""}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := WindowTitle(tt.parts...); got != tt.want {
+				t.Errorf("WindowTitle(%q) = %q, want %q", tt.parts, got, tt.want)
+			}
+		})
 	}
 }

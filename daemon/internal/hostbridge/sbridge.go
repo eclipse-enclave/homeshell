@@ -489,6 +489,20 @@ func (r Runtime) AttachCommand(target string) []string {
 	return r.AttachCommandAt(r.sock(target))
 }
 
+// AttachedTerminal is the process attached to target as its terminal, 0 when
+// there is none or the bridge does not say. location names the socket of a
+// bridge serving elsewhere; empty means where target serves now.
+func (r Runtime) AttachedTerminal(ctx context.Context, target, location string) int {
+	if location == "" {
+		location = r.sock(target)
+	}
+	snap, err := sbridge.Dump(ctx, location)
+	if err != nil {
+		return 0
+	}
+	return snap.TerminalPID
+}
+
 // AttachCommandAt implements LocationRecorder: attach addressed at an explicit
 // socket, so a session serving where an earlier daemon start put it can still
 // be opened.

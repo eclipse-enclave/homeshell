@@ -162,12 +162,14 @@ test('the folder picker names the keys that open, go up and select', async ({
 }) => {
   const { picker } = await openPicker(page);
 
-  await expect(picker.getByText('Enter open', { exact: true })).toBeVisible();
+  await expect(
+    picker.getByText(mac ? '↩ open' : 'Enter open', { exact: true }),
+  ).toBeVisible();
   await expect(
     picker.getByText(mac ? '⌫ up' : 'Backspace up', { exact: true }),
   ).toBeVisible();
   await expect(
-    picker.getByText(mac ? '⌘Enter select' : 'Ctrl+Enter select', {
+    picker.getByText(mac ? '⌘↩ select' : 'Ctrl+Enter select', {
       exact: true,
     }),
   ).toBeVisible();

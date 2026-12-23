@@ -70,6 +70,61 @@ test('clicking a waiting toast goes to its session, expanded, even from settings
   await expect(region.getByRole('alert').filter({ hasText: title })).toHaveCount(0);
 });
 
+// The desktop app tells the page of a click on a native notification with a
+// window event (docs/ARCHITECTURE.md, "macOS notifications"). The native
+// notification itself is the operating system's, so the test sends the event.
+test('a notification clicked in the desktop app goes to its session, even from settings', async ({
+  page,
+  request,
+}) => {
+  interface Listed {
+    id: string;
+    name: string;
+    workstreams: { id: string; sessions: { id: string; title: string }[] }[];
+  }
+  const { projects } = (await (await request.get('/api/projects')).json()) as {
+    projects: Listed[];
+  };
+  // The demo's projects lead the list and stay for the whole run.
+  const project = projects.find((p) =>
+    p.workstreams.some((w) => w.sessions.length > 0),
+  )!;
+  const workstream = project.workstreams.find((w) => w.sessions.length > 0)!;
+  const session = workstream.sessions[0];
+
+  // The page can only go to a session once it has the daemon's state, which
+  // the listed project shows. Settings is then reached without a reload.
+  await page.goto('/');
+  await expect(
+    page.getByRole('navigation', { name: 'Projects' }),
+  ).toContainText(project.name);
+  await page.goto('/#/settings');
+  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await page.evaluate(
+    (detail) =>
+      (
+        globalThis as unknown as { dispatchEvent(event: Event): boolean }
+      ).dispatchEvent(
+        new CustomEvent('homeshell:notification-opened', { detail }),
+      ),
+    {
+      projectId: project.id,
+      workstreamId: workstream.id,
+      sessionId: session.id,
+      kind: 'finished',
+    },
+  );
+
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Projects' })
+      .locator('[aria-current="true"]'),
+  ).toContainText(project.name);
+  await expect(page.locator('li[data-nav-id]:focus-within')).toContainText(
+    session.title,
+  );
+});
+
 // The demo moves a session on every few seconds, so newer toasts arrive while
 // these wait, past the 6 s a toast lives on its own.
 test('a toast stays while it has focus', async ({ page, request }) => {

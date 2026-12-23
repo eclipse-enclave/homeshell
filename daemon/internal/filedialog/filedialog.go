@@ -26,6 +26,8 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+
+	"github.com/eclipsesource/homeshell/daemon/internal/applescript"
 )
 
 var (
@@ -238,18 +240,9 @@ func homeDir() string {
 // which osascript reports as exit status 1 — the cancel convention interpret
 // relies on.
 func darwinScript(startDir string) string {
-	choose := "choose folder with prompt " + appleString("Select a project folder")
+	choose := "choose folder with prompt " + applescript.Quote("Select a project folder")
 	if startDir != "" {
-		choose += " default location POSIX file " + appleString(startDir)
+		choose += " default location POSIX file " + applescript.Quote(startDir)
 	}
 	return "POSIX path of (" + choose + ")"
-}
-
-// appleString quotes a value as an AppleScript literal. Backslashes are escaped
-// before quotes, which would otherwise be double-escaped — matching
-// internal/terminal.darwinScript and internal/notify.appleString.
-func appleString(value string) string {
-	value = strings.ReplaceAll(value, `\`, `\\`)
-	value = strings.ReplaceAll(value, `"`, `\"`)
-	return `"` + value + `"`
 }

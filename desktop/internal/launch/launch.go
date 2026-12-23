@@ -32,14 +32,36 @@ const (
 // ensureArgs builds the ensure-running invocation, forwarding the data directory
 // and listen address when the environment names them.
 func ensureArgs(lookupEnv func(string) string) []string {
-	args := []string{"ensure-running", "--json"}
+	return append([]string{"ensure-running", "--json"}, daemonFlags(lookupEnv)...)
+}
+
+// daemonFlags names the daemon of the environment to the CLI: its data
+// directory and listen address, each when set.
+func daemonFlags(lookupEnv func(string) string) []string {
+	var flags []string
 	if homeDir := lookupEnv(homeDirEnv); homeDir != "" {
-		args = append(args, "-home-dir", homeDir)
+		flags = append(flags, "-home-dir", homeDir)
 	}
 	if addr := lookupEnv(addrEnv); addr != "" {
-		args = append(args, "-addr", addr)
+		flags = append(flags, "-addr", addr)
 	}
-	return args
+	return flags
+}
+
+// openTerminalArgs builds the `homeshell session open` invocation for one
+// session, named by ID.
+func openTerminalArgs(lookupEnv func(string) string, projectID, workstreamID, sessionID string) []string {
+	args := []string{"session", "open", sessionID, "-project", projectID, "-workstream", workstreamID}
+	return append(args, daemonFlags(lookupEnv)...)
+}
+
+// OpenTerminal asks the daemon, through the CLI, to open the session's
+// terminal.
+func OpenTerminal(runner Runner, projectID, workstreamID, sessionID string) error {
+	if _, err := runner.Run(openTerminalArgs(os.Getenv, projectID, workstreamID, sessionID)...); err != nil {
+		return fmt.Errorf("opening the session's terminal: %w", err)
+	}
+	return nil
 }
 
 // ensureResult mirrors the JSON printed by `homeshell ensure-running --json`.

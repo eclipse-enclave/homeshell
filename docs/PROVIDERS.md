@@ -37,13 +37,26 @@ other; they meet only at `domain.Workstream.WorkingDir`.
 | `CreateSession` | Launches in `req.WorkingDir`; the daemon stamps `Provider` |
 | `RemoveSession` | Tears the runtime down, in any state |
 | `SessionState` | One session's current state |
-| `Open` | How a client opens a session in one of its open modes |
+| `Open` | How a client opens a session in one of its open modes; see [Open options](#open-options) |
 | `DiscoverSessions` | Every session it observes for a project, each tagged with its working directory |
 
 - Why `DiscoverSessions` and not "list workstreams": a session provider never needs to know which
   workstream a directory belongs to, or read another provider's private data to find out.
 - `CreateSessionRequest.Progress` takes startup output one line at a time, from any goroutine.
   It is never nil.
+
+### Open options
+
+`Open` and `ShellOpener.OpenShell` take an `OpenOptions`. Its zero value leaves every choice to
+the provider. `Window` in it is the daemon's name for the terminal window:
+
+| Field | Holds | A provider uses it |
+|---|---|---|
+| `Window.Title` | The whole title: session, workstream, and project | As the title of a window it opens |
+| `Window.Place` | The title's end: workstream and project | With `sbridge.PlaceAttach`, on a bridge attach |
+
+- Both are empty when the daemon has no name to give; the provider then names the window itself.
+- The layout of the title is in [Terminal](CONFIGURATION.md#terminal).
 
 ## Capabilities
 

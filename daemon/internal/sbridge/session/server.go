@@ -1,11 +1,13 @@
 package session
 
 import (
+	"encoding/json"
 	"io"
 	"net"
 	"sync"
 	"time"
 
+	"github.com/eclipsesource/homeshell/daemon/internal/sbridge"
 	"github.com/eclipsesource/homeshell/daemon/internal/sbridge/proto"
 )
 
@@ -94,7 +96,7 @@ func (s *Server) handle(conn net.Conn) {
 	switch h.Kind {
 	case proto.KindDump:
 		_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
-		_, _ = conn.Write(s.sess.Capture().SnapshotJSON())
+		_, _ = conn.Write(s.snapshotJSON())
 		_ = conn.Close()
 	case proto.KindAttach:
 		s.handleAttach(conn, h)
@@ -129,9 +131,33 @@ func (s *Server) handle(conn net.Conn) {
 	}
 }
 
+// snapshotJSON is the dump payload: the capture's snapshot, with the process
+// attached as the terminal, newline-terminated.
+func (s *Server) snapshotJSON() []byte {
+	snap := s.sess.Capture().Snapshot()
+	snap.TerminalPID = s.terminalPID()
+	data, err := json.Marshal(snap)
+	if err != nil {
+		data, _ = json.Marshal(sbridge.Snapshot{Error: err.Error()})
+	}
+	return append(data, '\n')
+}
+
+// terminalPID is the process attached as the terminal, 0 when there is none
+// or the system did not say which.
+func (s *Server) terminalPID() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.client == nil || !s.client.terminal {
+		return 0
+	}
+	return s.client.pid
+}
+
 func (s *Server) handleAttach(conn net.Conn, h proto.Handshake) {
 	c := &attachClient{
 		conn:     conn,
+		pid:      peerPID(conn),
 		ch:       make(chan []byte, attachQueueLen),
 		quit:     make(chan struct{}),
 		done:     make(chan struct{}),
@@ -207,6 +233,7 @@ func (s *Server) detach(c *attachClient) {
 // output queue its writer goroutine drains.
 type attachClient struct {
 	conn     net.Conn
+	pid      int         // the client's process, 0 when the system does not say
 	terminal bool        // a real terminal, which answers the agent's queries itself
 	ch       chan []byte // never closed; nil chunk = end of stream
 	quit     chan struct{}

@@ -315,11 +315,12 @@ func validateTerminal(preference terminal.Preference) error {
 }
 
 // normalize brings a settings document into stored form: open-with entries and
-// the terminal command are trimmed, and any entry without an id is assigned
+// the terminal command and profile are trimmed, and any entry without an id is assigned
 // one, so every entry is addressable as an open mode. Called on every write and
 // on load.
 func (s *Settings) normalize() error {
 	s.Terminal.Command = strings.TrimSpace(s.Terminal.Command)
+	s.Terminal.Profile = strings.TrimSpace(s.Terminal.Profile)
 	// Clients are promised an array, never null.
 	if s.OpenWith.Entries == nil {
 		s.OpenWith.Entries = []OpenWithEntry{}

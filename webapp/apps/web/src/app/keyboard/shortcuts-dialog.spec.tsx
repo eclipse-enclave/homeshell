@@ -64,6 +64,42 @@ describe('ShortcutsDialog', () => {
   });
 
   it.each([
+    ['Rename the focused workstream or session', '↩F2'],
+    [
+      'Open the focused workstream or session, continue an ended one, or add an untracked worktree',
+      '⌘O⌘↓',
+    ],
+    ['Add the focused untracked worktree', '↩'],
+  ])('lists "%s" on a Mac as %s', (label, keys) => {
+    const userAgent = vi
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+    renderDialog();
+    userAgent.mockRestore();
+    expect(row('In the workstream list', label).textContent).toBe(label + keys);
+  });
+
+  it("names both of a Mac's delete keys by their symbols", () => {
+    const userAgent = vi
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)');
+    renderDialog();
+    userAgent.mockRestore();
+    const label = 'Delete the focused workstream or session';
+    expect(row('In the workstream list', label).textContent).toBe(
+      `${label}⌦⌘⌫`,
+    );
+  });
+
+  it.each([
+    ['Select the previous or next project', '↑↓'],
+    ['Select the first or last project', 'HomeEnd'],
+  ])('lists "%s" in the project list as %s', (label, keys) => {
+    renderDialog();
+    expect(row('In the project list', label).textContent).toBe(label + keys);
+  });
+
+  it.each([
     ['Open the focused folder', 'Enter→'],
     ['Go to the parent folder', 'BackspaceAlt+↑'],
     ['Select the folder shown', 'Ctrl+Enter'],

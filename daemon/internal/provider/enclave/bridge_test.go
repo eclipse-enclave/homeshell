@@ -457,12 +457,12 @@ func TestHostBridgeOpenUsesHostSocket(t *testing.T) {
 	created := createBridge(t, p, project)
 	launcher := &fakeLauncher{}
 	p.term = launcher
-	if _, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "other", SessionID: created.ID}, "terminal"); err == nil {
+	if _, err := p.Open(context.Background(), provider.SessionRef{ProjectID: "other", SessionID: created.ID}, "terminal", provider.OpenOptions{}); err == nil {
 		t.Fatal("opened a session through a project that does not own it")
 	}
 	bridge.dumps = 0
 	ref := provider.SessionRef{ProjectID: project.ID, SessionID: created.ID}
-	if _, err := p.Open(context.Background(), ref, "terminal"); err != nil {
+	if _, err := p.Open(context.Background(), ref, "terminal", provider.OpenOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if bridge.dumps != 1 {
@@ -479,7 +479,7 @@ func TestHostBridgeOpenDoesNotLaunchOnMissingBridge(t *testing.T) {
 	launcher := &fakeLauncher{}
 	p.term = launcher
 	bridge.live = false
-	if _, err := p.Open(context.Background(), provider.SessionRef{ProjectID: project.ID, SessionID: created.ID}, "terminal"); err == nil || !strings.Contains(err.Error(), "sbridge dump") {
+	if _, err := p.Open(context.Background(), provider.SessionRef{ProjectID: project.ID, SessionID: created.ID}, "terminal", provider.OpenOptions{}); err == nil || !strings.Contains(err.Error(), "sbridge dump") {
 		t.Fatalf("open missing bridge: %v", err)
 	}
 	if len(launcher.launched) != 0 {
@@ -495,7 +495,7 @@ func TestHostBridgeOpenAllowsUncertainCapture(t *testing.T) {
 			launcher := &fakeLauncher{}
 			p.term = launcher
 			bridge.err = failure
-			if _, err := p.Open(context.Background(), provider.SessionRef{ProjectID: project.ID, SessionID: created.ID}, "terminal"); err != nil {
+			if _, err := p.Open(context.Background(), provider.SessionRef{ProjectID: project.ID, SessionID: created.ID}, "terminal", provider.OpenOptions{}); err != nil {
 				t.Fatalf("uncertain capture blocked a potentially live bridge: %v", err)
 			}
 			if len(launcher.launched) != 1 {

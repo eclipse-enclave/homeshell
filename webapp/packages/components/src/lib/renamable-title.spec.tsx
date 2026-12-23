@@ -105,10 +105,10 @@ describe('useRenamableTitle', () => {
   });
 
   it.each([
-    [false, 'homeshell\n\nDouble-click to rename'],
-    [true, 'homeshell\n\nDouble-click to rename (or press F2)'],
-  ])('with F2 %s, says how to rename in its tooltip', (f2, tooltip) => {
-    const { title } = renderTitle({ f2 });
+    [undefined, 'homeshell\n\nDouble-click to rename'],
+    ['f2', 'homeshell\n\nDouble-click to rename (or press F2)'],
+  ])('with rename key %s, says how to rename in its tooltip', (renameKey, tooltip) => {
+    const { title } = renderTitle({ renameKey });
     expect(title.getAttribute('title')).toBe(tooltip);
   });
 

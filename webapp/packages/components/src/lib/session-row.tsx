@@ -30,7 +30,16 @@ import { useReturnFocus } from './focus-return';
 import { CopyablePath } from './copyable-path';
 import { AppWindowIcon, PaperclipIcon, PlayIcon, SquareIcon, TerminalIcon } from './icons';
 import { type ItemAction, runAction, useActionsMenu } from './item-actions';
-import { isDeleteKey, isModified } from './keys';
+import {
+  deleteKey,
+  isDeleteKey,
+  isMac,
+  isModified,
+  isOpenKey,
+  isRenameKey,
+  openKey,
+  renameKey,
+} from './keys';
 import { controlTabIndexFor, listItemKeyShortcuts } from './list-navigation';
 import {
   MNEMONICS,
@@ -184,7 +193,7 @@ export interface SessionRowProps {
    * live one it reads off the terminal), so clearing the custom name is a real
    * operation and not a no-op.
    *
-   * The gesture is a **double-click on the name** (or F2 with the row focused), not
+   * The gesture is a **double-click on the name** (or F2, or Return on a Mac, with the row focused), not
    * a button: the name is the thing being changed, and the action cluster keeps one
    * fewer control. Offered only when set, and never for a starting placeholder,
    * which stands for a session that does not exist yet.
@@ -203,6 +212,11 @@ export interface SessionRowProps {
    * affordance is not rendered. Omitted when no attention tracking applies.
    */
   onSeen?: () => void;
+  /**
+   * Called whenever the row expands, in any state: the user is looking at the
+   * session, which lets the daemon withdraw its notifications.
+   */
+  onView?: () => void;
   /**
    * Sends a line of text to the session. When set (the provider supports
    * one-off prompts) and the session is not in a terminal state, the expanded
@@ -266,9 +280,10 @@ export interface SessionRowProps {
    * Makes the row itself a keyboard-navigable item of its list, which owns the
    * roving tab stop and passes 0 to the one row Tab lands on, -1 to the rest.
    * With the row focused, Enter opens the session (or shows an ended one's
-   * details), F2 renames it, Delete (or
-   * Cmd+Backspace on a Mac) removes it and Right/Left expand and collapse its
-   * details. Unset, the row is not focusable.
+   * details), F2 renames it, Delete removes it and Right/Left expand and
+   * collapse its details. On a Mac, Cmd+O or Cmd+Down opens the session (or
+   * continues an ended one), Return renames it too and Cmd+Backspace removes
+   * it too. Unset, the row is not focusable.
    */
   tabIndex?: number;
   /** Whether it is its list's selection (see WorkstreamCard.selectedId). */
@@ -307,6 +322,7 @@ export function SessionRow({
   onRemove,
   onRename,
   onSeen,
+  onView,
   onPrompt,
   onSendKey,
   onAttachImage,
@@ -561,6 +577,7 @@ export function SessionRow({
   const handleNameKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') {
       event.preventDefault();
+      if (event.repeat) return;
       setRestoreFocus(true);
       commitRename();
     } else if (event.key === 'Escape') {
@@ -739,7 +756,7 @@ export function SessionRow({
     name: session.title,
     onRename: startRenaming,
     disabledReason,
-    f2: true,
+    renameKey: tabIndex === undefined ? 'f2' : renameKey(),
     className: styles.title,
   });
   const renameOnDoubleClick = renamableTitle.onDoubleClick;
@@ -801,6 +818,7 @@ export function SessionRow({
   // overlay — looking at the session counts as seeing it.
   const toggleExpanded = () => {
     if (seenable) onSeen?.();
+    if (!expanded) onView?.();
     answerPending.current = null;
     setExpanded((open) => !open);
   };
@@ -866,7 +884,7 @@ export function SessionRow({
         label: 'Rename',
         run: startRenaming,
         disabled: !canRename,
-        shortcut: 'f2',
+        shortcut: tabIndex === undefined ? 'f2' : renameKey(),
       }
     : undefined;
   // Delete acts on the row only where it can take focus.
@@ -877,7 +895,7 @@ export function SessionRow({
         run: requestRemove,
         disabled: blocked,
         destructive: true,
-        shortcut: tabIndex === undefined ? undefined : 'delete',
+        shortcut: tabIndex === undefined ? undefined : deleteKey(),
       }
     : undefined;
   const restart: ItemAction | undefined = onRestartWithSettings
@@ -914,6 +932,7 @@ export function SessionRow({
     actions: () => actions,
     expand: () => {
       if (seenable) onSeen?.();
+      onView?.();
       setExpanded(true);
       answerPending.current = Date.now() + ANSWER_FOCUS_MS;
       setAnswerRequest((count) => count + 1);
@@ -950,22 +969,29 @@ export function SessionRow({
   // nobody could see.
   //
   // The other keys act only on the focused row itself: inside it, Enter and the
-  // arrows already belong to the control that has focus.
+  // arrows already belong to the control that has focus. That includes a Mac's
+  // Return, which renames only there.
+  //
+  // Opening an ended session shows its details, except on a Mac, where Cmd+O
+  // continues it as Finder's Open launches an app.
   const handleRowKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const onRow = event.target === event.currentTarget;
     if (onRow && actionsMenu.openOn(event, lineRef.current)) return;
+    if (onRow && isOpenKey(event)) {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (!ended) runAction(event, actions, 'open');
+      else if (isMac()) runAction(event, actions, 'startStop');
+      else toggleExpanded();
+      return;
+    }
     if (isModified(event)) return;
-    if (event.key === 'F2') {
+    if (event.key === 'F2' || (onRow && isRenameKey(event) && !event.repeat)) {
       runAction(event, actions, 'rename');
       return;
     }
     if (!onRow) return;
-    if (event.key === 'Enter' && !event.repeat && ended) {
-      event.preventDefault();
-      toggleExpanded();
-    } else if (event.key === 'Enter' && !event.repeat) {
-      runAction(event, actions, 'open');
-    } else if (isDeleteKey(event) && !event.repeat) {
+    if (isDeleteKey(event) && !event.repeat) {
       runAction(event, actions, 'delete');
     } else if (
       (event.key === 'ArrowRight' && !expanded) ||
@@ -1069,7 +1095,7 @@ export function SessionRow({
               disabled={open.disabled}
               tabIndex={controlTabIndex}
               mnemonic={MNEMONICS.open}
-              shortcuts={tabIndex === undefined ? undefined : ['enter']}
+              shortcuts={tabIndex === undefined ? undefined : [openKey()]}
               title={
                 disabledReason ??
                 (!onOpen

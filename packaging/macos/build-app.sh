@@ -29,5 +29,17 @@ cp LICENSE NOTICE.md "$app/Contents/Resources/"
 cp packaging/THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
 mkdir -p "$app/Contents/Resources/licenses/herdr"
 cp daemon/internal/detect/manifests/herdr/LICENSE "$app/Contents/Resources/licenses/herdr/LICENSE"
-# TODO(signing): codesign + notarize via the Eclipse Foundation signing service
-# here once project credentials are wired (see docs/DEV.md, "Releases").
+# Sign ad hoc. Signing the bundle gives its main executable the bundle's
+# identifier, which macOS requires of an executable that posts notifications as
+# the app. The daemon is signed first because a bundle cannot be signed around
+# unsigned code, which is what Go links for amd64.
+codesign --force --sign - --identifier org.eclipse.homeshell.daemon "$app/Contents/MacOS/homeshell"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")
+signed_as=$(codesign --display --verbose=2 "$app/Contents/MacOS/homeshell-desktop" 2>&1 | sed -n 's/^Identifier=//p')
+[ "$signed_as" = "$bundle_id" ] || {
+  echo "homeshell-desktop is signed as '$signed_as', want '$bundle_id'" >&2; exit 1; }
+# TODO(signing): sign with a Developer ID and notarize via the Eclipse Foundation
+# signing service here once project credentials are wired (see docs/DEV.md,
+# "Releases").

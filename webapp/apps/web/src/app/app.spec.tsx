@@ -233,6 +233,38 @@ describe('App', () => {
     expect(within(toast).getByText('alpha · feature/x')).toBeTruthy();
   });
 
+  it('goes to the session of a notification clicked in the desktop app', async () => {
+    await renderApp();
+    fireEvent.click(within(projectNav()).getByText('beta'));
+    expect(
+      projectNav().querySelector('[aria-current="true"]')?.textContent,
+    ).toContain('beta');
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('homeshell:notification-opened', {
+          detail: {
+            projectId: 'p1',
+            workstreamId: 'w1',
+            sessionId: 's2',
+            kind: 'waiting',
+          },
+        }),
+      );
+    });
+
+    await waitFor(() =>
+      expect(
+        projectNav().querySelector('[aria-current="true"]')?.textContent,
+      ).toContain('alpha'),
+    );
+    await waitFor(() =>
+      expect(
+        document.activeElement?.closest('li[data-nav-id]')?.textContent,
+      ).toContain('Verify'),
+    );
+  });
+
   it('reports the daemon as offline when the stream errors', async () => {
     await renderApp();
     act(() => {

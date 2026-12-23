@@ -368,6 +368,26 @@ func TestDetectionSnapshotCarriesEverySignal(t *testing.T) {
 	}
 }
 
+func TestBridgeRuntimeAttachedTerminal(t *testing.T) {
+	r := testBridgeRuntime(t)
+	if pid := r.AttachedTerminal(context.Background(), "hs-abc", ""); pid != 0 {
+		t.Errorf("with no bridge serving, attached terminal = %d, want none", pid)
+	}
+	sbridgetest.Serve(t, r.sock("hs-abc"), func() string {
+		return `{"screen":"","osc_title":"","osc_progress":null,"terminal_pid":4711}`
+	})
+	if pid := r.AttachedTerminal(context.Background(), "hs-abc", ""); pid != 4711 {
+		t.Errorf("attached terminal = %d, want 4711", pid)
+	}
+	elsewhere := filepath.Join(sbridgetest.TempDir(t), "old.sock")
+	sbridgetest.Serve(t, elsewhere, func() string {
+		return `{"screen":"","osc_title":"","osc_progress":null,"terminal_pid":4712}`
+	})
+	if pid := r.AttachedTerminal(context.Background(), "hs-abc", elsewhere); pid != 4712 {
+		t.Errorf("attached terminal at another location = %d, want 4712", pid)
+	}
+}
+
 func TestBridgeRuntimeStateBrokenCapture(t *testing.T) {
 	r := testBridgeRuntime(t)
 	sbridgetest.Serve(t, r.sock("hs-abc"), func() string { return `{"error":"terminal emulation failed"}` })

@@ -663,3 +663,176 @@ func TestMonitorRunSeedsBaselineWithoutFiring(t *testing.T) {
 		t.Fatalf("want one notification for s2, got %+v", recorder.got)
 	}
 }
+
+// withdrawalRecorder is a native channel that records withdrawals.
+type withdrawalRecorder struct {
+	deliveryRecorder
+	withdrawn []SessionRef
+}
+
+func (r *withdrawalRecorder) Withdraw(_ context.Context, session SessionRef) {
+	r.withdrawn = append(r.withdrawn, session)
+}
+
+var s1 = SessionRef{ProjectID: "proj-1", WorkstreamID: "ws-1", SessionID: "s1"}
+
+// withdrawalMonitor steps session s1 through states, each after a delay, then
+// lets the clock run on by settle and ticks. It returns what was withdrawn.
+func withdrawalMonitor(t *testing.T, style string, baseline domain.SessionState, settle time.Duration,
+	steps ...step) []SessionRef {
+	t.Helper()
+	clock := time.Unix(1_700_000_000, 0)
+	native := &withdrawalRecorder{}
+	monitor := NewMonitor(nil, nil, native, func() Config {
+		return Config{Style: style, Sound: "chime", Quiet: 8 * time.Second}
+	})
+	monitor.now = func() time.Time { return clock }
+	previous := monitor.sessionStates(snapshot(session("s1", baseline)))
+	for _, step := range steps {
+		clock = clock.Add(step.after)
+		previous = monitor.process(context.Background(), snapshot(session("s1", step.state)), previous)
+	}
+	clock = clock.Add(settle)
+	monitor.tick(context.Background(), previous)
+	return native.withdrawn
+}
+
+type step = struct {
+	after time.Duration
+	state domain.SessionState
+}
+
+func TestLeavingWaitingWithdrawsAfterTheQuietPeriod(t *testing.T) {
+	got := withdrawalMonitor(t, settings.NotifyStyleNative, domain.SessionRunning, 9*time.Second,
+		step{time.Second, domain.SessionWaiting}, step{time.Minute, domain.SessionRunning})
+	if !slices.Equal(got, []SessionRef{s1}) {
+		t.Errorf("withdrew %v, want s1 once", got)
+	}
+}
+
+func TestLeavingWaitingWithdrawsNothingWithinTheQuietPeriod(t *testing.T) {
+	got := withdrawalMonitor(t, settings.NotifyStyleNative, domain.SessionRunning, 5*time.Second,
+		step{time.Second, domain.SessionWaiting}, step{time.Minute, domain.SessionRunning})
+	if len(got) != 0 {
+		t.Errorf("withdrew %v within the quiet period, want nothing", got)
+	}
+}
+
+func TestAReturnToWaitingWithinTheQuietPeriodWithdrawsNothing(t *testing.T) {
+	got := withdrawalMonitor(t, settings.NotifyStyleNative, domain.SessionRunning, 20*time.Second,
+		step{time.Second, domain.SessionWaiting}, step{time.Minute, domain.SessionRunning},
+		step{3 * time.Second, domain.SessionWaiting})
+	if len(got) != 0 {
+		t.Errorf("withdrew %v, want nothing", got)
+	}
+}
+
+func TestLeavingWaitingForALifecycleStateWithdraws(t *testing.T) {
+	got := withdrawalMonitor(t, settings.NotifyStyleNative, domain.SessionRunning, 9*time.Second,
+		step{time.Second, domain.SessionWaiting}, step{time.Minute, domain.SessionStopped})
+	if !slices.Equal(got, []SessionRef{s1}) {
+		t.Errorf("withdrew %v, want s1 once", got)
+	}
+}
+
+func TestWaitingToUnknownWithdrawsNothing(t *testing.T) {
+	got := withdrawalMonitor(t, settings.NotifyStyleNative, domain.SessionRunning, time.Minute,
+		step{time.Second, domain.SessionWaiting}, step{time.Minute, domain.SessionUnknown})
+	if len(got) != 0 {
+		t.Errorf("withdrew %v, want nothing", got)
+	}
+}
+
+func TestFinishedSessionResumingWithdrawsNothing(t *testing.T) {
+	got := withdrawalMonitor(t, settings.NotifyStyleNative, domain.SessionRunning, time.Minute,
+		step{time.Second, domain.SessionIdle}, step{time.Minute, domain.SessionRunning})
+	if len(got) != 0 {
+		t.Errorf("withdrew %v, want nothing", got)
+	}
+}
+
+func TestWithdrawalIgnoresTheStyle(t *testing.T) {
+	got := withdrawalMonitor(t, settings.NotifyStyleNone, domain.SessionRunning, 9*time.Second,
+		step{time.Second, domain.SessionWaiting}, step{time.Minute, domain.SessionRunning})
+	if !slices.Equal(got, []SessionRef{s1}) {
+		t.Errorf("withdrew %v with style none, want s1 once", got)
+	}
+}
+
+func TestASessionThatLeavesTheSnapshotIsWithdrawn(t *testing.T) {
+	native := &withdrawalRecorder{}
+	monitor := NewMonitor(nil, nil, native, fixedConfig(settings.NotifyStyleNative, "chime"))
+	previous := monitor.sessionStates(snapshot(session("s1", domain.SessionIdle), session("s2", domain.SessionIdle)))
+	monitor.process(context.Background(), snapshot(session("s2", domain.SessionIdle)), previous)
+	if !slices.Equal(native.withdrawn, []SessionRef{s1}) {
+		t.Errorf("withdrew %v, want s1 once", native.withdrawn)
+	}
+}
+
+func TestAttendedWithdraws(t *testing.T) {
+	native := &withdrawalRecorder{}
+	monitor := NewMonitor(nil, nil, native, fixedConfig(settings.NotifyStyleNone, "chime"))
+	monitor.Attended(context.Background(), s1)
+	if !slices.Equal(native.withdrawn, []SessionRef{s1}) {
+		t.Errorf("withdrew %v, want s1 once", native.withdrawn)
+	}
+}
+
+func TestAttendedWithoutAWithdrawingChannelIsANoOp(t *testing.T) {
+	monitor := NewMonitor(nil, &deliveryRecorder{}, &deliveryRecorder{}, fixedConfig(settings.NotifyStyleNative, "chime"))
+	monitor.Attended(context.Background(), s1)
+}
+
+// orderRecorder is a native channel that records withdrawals and deliveries in
+// the order they happen.
+type orderRecorder struct {
+	events []string
+}
+
+func (r *orderRecorder) Deliver(_ context.Context, notification Notification) {
+	r.events = append(r.events, "deliver "+notification.Kind)
+}
+
+func (r *orderRecorder) Withdraw(_ context.Context, session SessionRef) {
+	r.events = append(r.events, "withdraw "+session.SessionID)
+}
+
+// orderedMonitor is withdrawalMonitor recording deliveries too, in order.
+func orderedMonitor(t *testing.T, settle time.Duration, steps ...step) []string {
+	t.Helper()
+	clock := time.Unix(1_700_000_000, 0)
+	native := &orderRecorder{}
+	monitor := NewMonitor(nil, nil, native, func() Config {
+		return Config{Style: settings.NotifyStyleNative, Sound: "chime", Quiet: 8 * time.Second}
+	})
+	monitor.now = func() time.Time { return clock }
+	previous := monitor.sessionStates(snapshot(session("s1", domain.SessionRunning)))
+	for _, step := range steps {
+		clock = clock.Add(step.after)
+		previous = monitor.process(context.Background(), snapshot(session("s1", step.state)), previous)
+	}
+	clock = clock.Add(settle)
+	monitor.tick(context.Background(), previous)
+	return native.events
+}
+
+func TestFinishingWithinTheQuietPeriodWithdrawsBeforeNotifying(t *testing.T) {
+	cases := map[string][]step{
+		"from waiting": {
+			{time.Second, domain.SessionWaiting}, {time.Minute, domain.SessionIdle},
+		},
+		"through running": {
+			{time.Second, domain.SessionWaiting}, {time.Minute, domain.SessionRunning},
+			{3 * time.Second, domain.SessionIdle},
+		},
+	}
+	for name, steps := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := orderedMonitor(t, time.Minute, steps...)
+			want := []string{"deliver waiting", "withdraw s1", "deliver finished"}
+			if !slices.Equal(got, want) {
+				t.Errorf("got %v, want %v", got, want)
+			}
+		})
+	}
+}

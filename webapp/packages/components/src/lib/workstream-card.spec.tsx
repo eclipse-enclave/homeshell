@@ -1627,6 +1627,75 @@ describe('WorkstreamCard as a keyboard list item', () => {
     expect(screen.queryByLabelText('Workstream name')).toBeNull();
   });
 
+  // Return renames, as in Finder, and Cmd+O or Cmd+Down opens.
+  describe('on a Mac', () => {
+    beforeEach(() => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+      );
+    });
+    afterEach(() => vi.restoreAllMocks());
+    const openable = () =>
+      idle({
+        openModes: [{ id: 'terminal', label: 'Terminal', default: true }],
+      });
+
+    it('renames on Enter, without opening', () => {
+      const onOpen = vi.fn();
+      const focused = renderNavigable({
+        onOpen,
+        onRename: renameOk(),
+        workstream: openable(),
+      });
+      fireEvent.keyDown(focused, { key: 'Enter' });
+      expect(screen.getByLabelText('Workstream name')).toBeTruthy();
+      expect(onOpen).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['Cmd+O', 'o'],
+      ['Cmd+Down', 'ArrowDown'],
+    ])('opens on %s, once for a held key', (_name, key) => {
+      const onOpen = vi.fn();
+      const focused = renderNavigable({ onOpen, workstream: openable() });
+      fireEvent.keyDown(focused, { key, metaKey: true });
+      fireEvent.keyDown(focused, { key, metaKey: true, repeat: true });
+      expect(onOpen).toHaveBeenCalledTimes(1);
+    });
+
+    // Otherwise the browser would show its Open File dialog instead.
+    it('keeps Cmd+O from the browser on a card it cannot open', () => {
+      const onOpen = vi.fn();
+      const focused = renderNavigable({
+        onOpen,
+        workstream: idle({ openModes: [{ id: 'terminal', label: 'Terminal' }] }),
+      });
+      expect(fireEvent.keyDown(focused, { key: 'o', metaKey: true })).toBe(
+        false,
+      );
+      expect(onOpen).not.toHaveBeenCalled();
+    });
+
+    it('keeps the name box open while Return is held', () => {
+      const onRename = renameOk();
+      const focused = renderNavigable({ onRename });
+      fireEvent.keyDown(focused, { key: 'Enter' });
+      const input = screen.getByLabelText('Workstream name');
+      expect(fireEvent.keyDown(input, { key: 'Enter', repeat: true })).toBe(
+        false,
+      );
+      expect(screen.getByLabelText('Workstream name')).toBe(input);
+    });
+
+    it('names Return in the tooltip', () => {
+      const ws = idle();
+      render(<Card workstream={ws} onRename={renameOk()} tabStopId={ws.id} />);
+      expect(cardName().getAttribute('title')).toBe(
+        'feature/self-update\n\nDouble-click to rename (or press ↩)',
+      );
+    });
+  });
+
   // Enter on a session row inside is the row's, not an Open of the workstream.
   it('ignores keys pressed on the items inside it', () => {
     const onOpen = vi.fn();

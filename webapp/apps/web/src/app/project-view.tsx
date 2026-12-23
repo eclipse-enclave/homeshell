@@ -62,6 +62,7 @@ import {
   fetchLaunchConfig,
   fetchSessionSchemas,
   fetchWorkstreamProviders,
+  markSessionViewed,
   openSession,
   openWorkstream,
   openWorkstreamNote,
@@ -618,6 +619,9 @@ export function ProjectView({
       previewLines={settings.sessions.previewLines}
       displayStateFor={attention.displayState}
       onSeenSession={attention.markSeen}
+      onViewSession={(sessionId) =>
+        void markSessionViewed(project.id, workstream.id, sessionId)
+      }
       onOpenSession={(sessionId) => handleOpenSession(workstream.id, sessionId)}
       // Gated on the session's own provider: a workstream's provider
       // can be "core", which is absent from GET /api/providers.

@@ -5,8 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestDarwinScript(t *testing.T) {
@@ -151,5 +154,276 @@ func TestShowLinuxPlaysAtMostOneSound(t *testing.T) {
 				t.Errorf("player ran = %v, want %v; calls:\n%s", got, tt.wantPlayed, data)
 			}
 		})
+	}
+}
+
+func TestAppNotifier(t *testing.T) {
+	root := t.TempDir()
+	macOS := filepath.Join(root, "HomeShell.app", "Contents", "MacOS")
+	loose := filepath.Join(root, "bin")
+	bare := filepath.Join(root, "Bare.app", "Contents", "MacOS")
+	for _, dir := range []string{macOS, loose, bare} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{
+		filepath.Join(macOS, "homeshell"), filepath.Join(macOS, "homeshell-desktop"),
+		filepath.Join(loose, "homeshell"), filepath.Join(loose, "homeshell-desktop"),
+		filepath.Join(bare, "homeshell"),
+	} {
+		if err := os.WriteFile(file, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linked := filepath.Join(root, "linked")
+	if err := os.Symlink(filepath.Join(macOS, "homeshell"), linked); err != nil {
+		t.Fatal(err)
+	}
+	shell, err := filepath.EvalSymlinks(filepath.Join(macOS, "homeshell-desktop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name       string
+		executable string
+		want       string
+	}{
+		{"the daemon in an app bundle", filepath.Join(macOS, "homeshell"), shell},
+		{"a link to the daemon in an app bundle", linked, shell},
+		{"a daemon outside any bundle", filepath.Join(loose, "homeshell"), ""},
+		{"a bundle without the desktop shell", filepath.Join(bare, "homeshell"), ""},
+		{"an executable that is not there", filepath.Join(root, "gone"), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := appNotifier(tt.executable); got != tt.want {
+				t.Errorf("appNotifier(%q) = %q, want %q", tt.executable, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAppNotifyArgs(t *testing.T) {
+	got := appNotifyArgs("/Applications/HomeShell.app/Contents/MacOS/homeshell-desktop",
+		Notification{Title: "Implement is waiting for input", Body: "alpha · feature/x", Sound: "chime"})
+	want := []string{
+		"/Applications/HomeShell.app/Contents/MacOS/homeshell-desktop", "notify",
+		"--title", "Implement is waiting for input", "--body", "alpha · feature/x", "--sound", "Glass",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("appNotifyArgs = %q, want %q", got, want)
+	}
+	about := appNotifyArgs("shell", Notification{
+		Kind: KindWaiting, Title: "t", Body: "b", Sound: "none",
+		ProjectID: "p1", WorkstreamID: "w1", SessionID: "s1",
+	})
+	wantAbout := []string{
+		"shell", "notify", "--title", "t", "--body", "b", "--sound", "",
+		"--project", "p1", "--workstream", "w1", "--session", "s1", "--kind", "waiting",
+	}
+	if !slices.Equal(about, wantAbout) {
+		t.Errorf("appNotifyArgs for a session's notification = %q, want %q", about, wantAbout)
+	}
+	silent := appNotifyArgs("shell", Notification{Title: "t", Body: "b", Sound: "none"})
+	if want := []string{"shell", "notify", "--title", "t", "--body", "b", "--sound", ""}; !slices.Equal(silent, want) {
+		t.Errorf("appNotifyArgs for a silent notification = %q, want %q", silent, want)
+	}
+}
+
+// showDarwin notifies as the app when the daemon runs from one, and falls back
+// to osascript unless the user has turned the app's notifications off. Stub
+// binaries record what the daemon ran.
+func TestShowDarwinNotifiesAsTheAppWhenItCan(t *testing.T) {
+	tests := []struct {
+		name      string
+		inApp     bool
+		shellExit int
+		wantCalls []string
+		wantErr   bool
+	}{
+		{name: "outside an app bundle", wantCalls: []string{"osascript"}},
+		{name: "from the app", inApp: true, wantCalls: []string{"homeshell-desktop"}},
+		{name: "from an app that cannot notify", inApp: true, shellExit: 1, wantCalls: []string{"homeshell-desktop", "osascript"}},
+		{name: "from an app whose notifications are off", inApp: true, shellExit: appNotifyNotAllowed, wantCalls: []string{"homeshell-desktop"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			binDir := t.TempDir()
+			logPath := filepath.Join(binDir, "calls.log")
+			stub := func(name string, exit int) string {
+				path := filepath.Join(binDir, name)
+				script := "#!/bin/sh\nprintf '%s\\n' \"" + name + "\" >> \"" + logPath + "\"\nexit " + strconv.Itoa(exit) + "\n"
+				if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			}
+			stub("osascript", 0)
+			t.Setenv("PATH", binDir)
+			shell := ""
+			if tt.inApp {
+				shell = stub("homeshell-desktop", tt.shellExit)
+			}
+
+			err := showDarwin(context.Background(), shell, Notification{Title: "t", Body: "b", Sound: "none"})
+			if (err != nil) != tt.wantErr {
+				t.Errorf("showDarwin error = %v, want an error: %v", err, tt.wantErr)
+			}
+			logged, _ := os.ReadFile(logPath)
+			if got := strings.Fields(string(logged)); !slices.Equal(got, tt.wantCalls) {
+				t.Errorf("ran %q, want %q", got, tt.wantCalls)
+			}
+		})
+	}
+}
+
+// recordingNotifier is a DesktopNotifier with an app shell whose posts and
+// withdrawals are recorded, in the order they run, instead of run.
+func recordingNotifier(t *testing.T) (*DesktopNotifier, <-chan string) {
+	t.Helper()
+	calls := make(chan string, 16)
+	notifier := NewDesktopNotifier()
+	notifier.appShell = "/Applications/HomeShell.app/Contents/MacOS/homeshell-desktop"
+	notifier.show = func(_ context.Context, notification Notification) error {
+		calls <- "post " + notification.SessionID
+		return nil
+	}
+	notifier.run = func(_ context.Context, args []string) error {
+		calls <- "withdraw " + args[len(args)-1]
+		return nil
+	}
+	return notifier, calls
+}
+
+func nextCall(t *testing.T, calls <-chan string) string {
+	t.Helper()
+	select {
+	case call := <-calls:
+		return call
+	case <-time.After(2 * time.Second):
+		t.Fatal("no command ran")
+		return ""
+	}
+}
+
+func noMoreCalls(t *testing.T, calls <-chan string) {
+	t.Helper()
+	select {
+	case call := <-calls:
+		t.Errorf("unexpected command %q", call)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+var sessionS = SessionRef{ProjectID: "p", WorkstreamID: "w", SessionID: "s"}
+
+func aboutS() Notification {
+	return Notification{Kind: KindWaiting, Title: "t", ProjectID: "p", WorkstreamID: "w", SessionID: "s"}
+}
+
+func TestAppWithdrawArgs(t *testing.T) {
+	got := appWithdrawArgs("/app/homeshell-desktop", sessionS)
+	want := []string{"/app/homeshell-desktop", "notify", "--withdraw", "--project", "p", "--workstream", "w", "--session", "s"}
+	if !slices.Equal(got, want) {
+		t.Errorf("appWithdrawArgs = %q, want %q", got, want)
+	}
+}
+
+func TestWithdrawWithoutAnAppShellRunsNothing(t *testing.T) {
+	notifier, calls := recordingNotifier(t)
+	notifier.appShell = ""
+	notifier.Withdraw(context.Background(), sessionS)
+	noMoreCalls(t, calls)
+}
+
+func TestFirstWithdrawAfterStartRuns(t *testing.T) {
+	notifier, calls := recordingNotifier(t)
+	notifier.Withdraw(context.Background(), sessionS)
+	if call := nextCall(t, calls); call != "withdraw s" {
+		t.Errorf("ran %q, want a withdrawal", call)
+	}
+}
+
+func TestWithdrawRunsOnceUntilTheNextNotification(t *testing.T) {
+	notifier, calls := recordingNotifier(t)
+	ctx := context.Background()
+	notifier.Withdraw(ctx, sessionS)
+	nextCall(t, calls)
+	notifier.Withdraw(ctx, sessionS)
+	noMoreCalls(t, calls)
+
+	notifier.Deliver(ctx, aboutS())
+	nextCall(t, calls)
+	notifier.Withdraw(ctx, sessionS)
+	if call := nextCall(t, calls); call != "withdraw s" {
+		t.Errorf("ran %q after a new notification, want a withdrawal", call)
+	}
+}
+
+func TestForgetSessionWithdrawsAgain(t *testing.T) {
+	notifier, calls := recordingNotifier(t)
+	ctx := context.Background()
+	notifier.Withdraw(ctx, sessionS)
+	nextCall(t, calls)
+	notifier.ForgetSession(sessionS)
+	notifier.Withdraw(ctx, sessionS)
+	if call := nextCall(t, calls); call != "withdraw s" {
+		t.Errorf("ran %q, want a withdrawal", call)
+	}
+}
+
+func TestCommandsForOneSessionRunInOrder(t *testing.T) {
+	notifier, calls := recordingNotifier(t)
+	release := make(chan struct{})
+	show := notifier.show
+	first := true
+	notifier.show = func(ctx context.Context, notification Notification) error {
+		if first {
+			first = false
+			<-release
+		}
+		return show(ctx, notification)
+	}
+	ctx := context.Background()
+	notifier.Deliver(ctx, aboutS())
+	notifier.Withdraw(ctx, sessionS)
+	notifier.Deliver(ctx, aboutS())
+	close(release)
+	var got []string
+	for range 3 {
+		got = append(got, nextCall(t, calls))
+	}
+	if want := []string{"post s", "withdraw s", "post s"}; !slices.Equal(got, want) {
+		t.Errorf("ran %q, want %q", got, want)
+	}
+}
+
+// A post and a withdrawal racing for one session run in the order that the
+// notifier's memory of the session agrees with: it is clean exactly when the
+// withdrawal ran last.
+func TestRacingPostAndWithdrawalAgreeWithTheCleanSet(t *testing.T) {
+	ctx := context.Background()
+	notification := Notification{Kind: KindWaiting, ProjectID: "p", WorkstreamID: "w", SessionID: "s"}
+	for round := range 20000 {
+		notifier, calls := recordingNotifier(t)
+		notifier.Deliver(ctx, notification)
+		nextCall(t, calls)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); <-start; notifier.Deliver(ctx, notification) }()
+		go func() { defer wg.Done(); <-start; notifier.Withdraw(ctx, sessionS) }()
+		close(start)
+		wg.Wait()
+		nextCall(t, calls)
+		last := nextCall(t, calls)
+		notifier.mu.Lock()
+		clean := notifier.clean[sessionS]
+		notifier.mu.Unlock()
+		if clean != (last == "withdraw s") {
+			t.Fatalf("round %d: %q ran last but the session is clean=%v", round, last, clean)
+		}
 	}
 }

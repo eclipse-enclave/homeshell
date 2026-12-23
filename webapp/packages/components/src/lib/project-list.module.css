@@ -29,7 +29,7 @@
   background: var(--hs-panel-raised, #1b242f);
 }
 
-/* Apart from the selection: Tab moves focus here without selecting. */
+/* Apart from the selection, which stays marked once focus has left. */
 .item:focus-visible {
   outline: 2px solid var(--hs-accent, #2dd4bf);
   outline-offset: -2px;

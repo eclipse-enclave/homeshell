@@ -2,13 +2,19 @@ package session
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/eclipsesource/homeshell/daemon/internal/sbridge"
 	"github.com/eclipsesource/homeshell/daemon/internal/sbridge/proto"
+	"github.com/eclipsesource/homeshell/daemon/internal/sbridge/sbridgetest"
 )
 
 // startTestSession runs `cat` on a PTY: it stays alive and quiet until the
@@ -160,4 +166,70 @@ func TestWaitMirrorsExit(t *testing.T) {
 			t.Errorf("Wait() = %d, want %d", code, 128+int(syscall.SIGTERM))
 		}
 	})
+}
+
+// attachSocket connects an attach client of the given size to the bridge
+// socket and completes the handshake.
+func attachSocket(t *testing.T, sock string, cols, rows int) net.Conn {
+	t.Helper()
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := proto.WriteHandshake(conn, proto.Handshake{Kind: proto.KindAttach, Cols: cols, Rows: rows}); err != nil {
+		t.Fatalf("attach handshake: %v", err)
+	}
+	if err := proto.ReadResponse(conn); err != nil {
+		t.Fatalf("attach response: %v", err)
+	}
+	return conn
+}
+
+// The dump names the process attached as the session's terminal, which is how
+// the daemon finds the window a session is already open in.
+func TestDumpNamesTheAttachedTerminal(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("no peer credentials on " + runtime.GOOS)
+	}
+	srv := NewServer(startTestSession(t))
+	sock := filepath.Join(sbridgetest.TempDir(t), "bridge.sock")
+	listener, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	srv.Serve(listener)
+
+	terminalPID := func() int {
+		t.Helper()
+		snap, err := sbridge.Dump(context.Background(), sock)
+		if err != nil {
+			t.Fatalf("dump: %v", err)
+		}
+		return snap.TerminalPID
+	}
+	if pid := terminalPID(); pid != 0 {
+		t.Errorf("with nothing attached, terminal_pid = %d, want none", pid)
+	}
+
+	piped := attachSocket(t, sock, 0, 0)
+	if pid := terminalPID(); pid != 0 {
+		t.Errorf("with a client that has no terminal, terminal_pid = %d, want none", pid)
+	}
+	_ = piped.Close()
+
+	terminal := attachSocket(t, sock, 80, 24)
+	if pid := terminalPID(); pid != os.Getpid() {
+		t.Errorf("with a terminal attached, terminal_pid = %d, want this process, %d", pid, os.Getpid())
+	}
+
+	_ = terminal.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for terminalPID() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("terminal_pid still set after the terminal detached")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

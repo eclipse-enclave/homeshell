@@ -360,7 +360,7 @@ func (p *Provider) SessionState(_ context.Context, ref provider.SessionRef) (dom
 	return domain.Session{}, fmt.Errorf("session %q not found", ref.SessionID)
 }
 
-func (p *Provider) Open(_ context.Context, ref provider.SessionRef, mode string) (provider.OpenResult, error) {
+func (p *Provider) Open(_ context.Context, ref provider.SessionRef, mode string, _ provider.OpenOptions) (provider.OpenResult, error) {
 	if mode != "terminal" {
 		return provider.OpenResult{}, fmt.Errorf("unsupported open mode %q", mode)
 	}
@@ -375,7 +375,7 @@ func (p *Provider) Open(_ context.Context, ref provider.SessionRef, mode string)
 // OpenShell stands in for a provider whose sessions run in an environment of
 // their own (provider.ShellOpener). Like Open it launches nothing, so the
 // workstream-open path can be exercised without spawning a window.
-func (p *Provider) OpenShell(_ context.Context, ref provider.SessionRef) (provider.OpenResult, error) {
+func (p *Provider) OpenShell(_ context.Context, ref provider.SessionRef, _ provider.OpenOptions) (provider.OpenResult, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.sessionLocked(ref.SessionID) == nil {

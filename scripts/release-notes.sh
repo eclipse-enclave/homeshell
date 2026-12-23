@@ -63,8 +63,8 @@ cat <<EOT
 |------|----------|-------|
 | \`homeshell_*_amd64.deb\` | Ubuntu 24.04 (x86-64) | Daemon and desktop app |
 | \`homeshell-*.x86_64.rpm\` | Fedora Linux (x86-64) | Daemon and desktop app |
-| \`HomeShell-*-arm64.dmg\` | macOS (Apple Silicon) | Desktop app, unsigned |
-| \`HomeShell-*-amd64.dmg\` | macOS (Intel) | Desktop app, unsigned |
+| \`HomeShell-*-arm64.dmg\` | macOS (Apple Silicon) | Desktop app, signed ad hoc, not notarized |
+| \`HomeShell-*-amd64.dmg\` | macOS (Intel) | Desktop app, signed ad hoc, not notarized |
 | \`homeshell-linux-amd64.tar.gz\` | Linux (x86-64) | Daemon only, used with a browser; updates itself |
 | \`homeshell-linux-arm64.tar.gz\` | Linux (arm64) | Daemon only, used with a browser; updates itself |
 | \`homeshell-darwin-arm64.tar.gz\` | macOS (Apple Silicon) | Daemon only, used with a browser; updates itself |
@@ -87,5 +87,5 @@ homeshell serve
 
 The daemon from an archive updates itself from the \`$channel\` channel (\`homeshell update\`, or the update button in the UI) when installed into a directory you own, such as \`~/.local/bin\`. The packages and the macOS app are updated by installing a newer one.
 
-The macOS app needs macOS 13 or later. It is unsigned and not notarized, so Gatekeeper blocks the first open: on macOS 15 and later, choose Open Anyway under System Settings > Privacy & Security; on earlier versions, right-click the app and choose Open. If macOS reports the app as damaged, run \`xattr -dr com.apple.quarantine /Applications/HomeShell.app\`. Windows users run the Linux build inside WSL.
+The macOS app needs macOS 13 or later. It is signed ad hoc and not notarized, so Gatekeeper blocks the first open: on macOS 15 and later, choose Open Anyway under System Settings > Privacy & Security; on earlier versions, right-click the app and choose Open. If macOS reports the app as damaged, run \`xattr -dr com.apple.quarantine /Applications/HomeShell.app\`. Windows users run the Linux build inside WSL.
 EOT

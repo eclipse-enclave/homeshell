@@ -7,8 +7,10 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/eclipsesource/homeshell/daemon/internal/domain"
 	"github.com/eclipsesource/homeshell/daemon/internal/provider"
 )
 
@@ -20,42 +22,45 @@ func init() {
 		return createSessionHandler(d)
 	})
 	register("POST /api/projects/{projectId}/workstreams/{workstreamId}/sessions/{sessionId}/stop", func(d Deps) http.HandlerFunc {
-		return sessionActionHandler(d, func(s *provider.Service, r *http.Request) error {
+		return attending(d, sessionActionHandler(d, func(s *provider.Service, r *http.Request) error {
 			return s.StopSession(r.Context(), sessionRef(r))
-		})
+		}))
 	})
 	register("POST /api/projects/{projectId}/workstreams/{workstreamId}/sessions/{sessionId}/start", func(d Deps) http.HandlerFunc {
-		return sessionActionHandler(d, func(s *provider.Service, r *http.Request) error {
+		return attending(d, sessionActionHandler(d, func(s *provider.Service, r *http.Request) error {
 			return s.StartSession(r.Context(), sessionRef(r))
-		})
+		}))
 	})
 	register("POST /api/projects/{projectId}/workstreams/{workstreamId}/sessions/{sessionId}/restart", func(d Deps) http.HandlerFunc {
-		return restartSessionHandler(d)
+		return attending(d, restartSessionHandler(d))
 	})
 	register("GET /api/projects/{projectId}/workstreams/{workstreamId}/sessions/{sessionId}/launch-config", func(d Deps) http.HandlerFunc {
 		return launchConfigHandler(d)
 	})
 	register("POST /api/projects/{projectId}/workstreams/{workstreamId}/sessions/{sessionId}/prompt", func(d Deps) http.HandlerFunc {
-		return promptHandler(d)
+		return attending(d, promptHandler(d))
 	})
 	register("POST /api/projects/{projectId}/workstreams/{workstreamId}/sessions/{sessionId}/key", func(d Deps) http.HandlerFunc {
-		return keyHandler(d)
+		return attending(d, keyHandler(d))
+	})
+	register("POST /api/projects/{projectId}/workstreams/{workstreamId}/sessions/{sessionId}/viewed", func(d Deps) http.HandlerFunc {
+		return attending(d, viewedHandler(d))
 	})
 	register("POST /api/projects/{projectId}/workstreams/{workstreamId}/sessions/{sessionId}/image", func(d Deps) http.HandlerFunc {
-		return imageHandler(d)
+		return attending(d, imageHandler(d))
 	})
 	register("PATCH /api/projects/{projectId}/workstreams/{workstreamId}/sessions/{sessionId}", func(d Deps) http.HandlerFunc {
-		return renameSessionHandler(d)
+		return attending(d, renameSessionHandler(d))
 	})
 	register("DELETE /api/projects/{projectId}/workstreams/{workstreamId}/sessions/{sessionId}/title", func(d Deps) http.HandlerFunc {
-		return sessionActionHandler(d, func(s *provider.Service, r *http.Request) error {
+		return attending(d, sessionActionHandler(d, func(s *provider.Service, r *http.Request) error {
 			return s.ResetSessionTitle(r.Context(), sessionRef(r))
-		})
+		}))
 	})
 	register("DELETE /api/projects/{projectId}/workstreams/{workstreamId}/sessions/{sessionId}", func(d Deps) http.HandlerFunc {
-		return sessionActionHandler(d, func(s *provider.Service, r *http.Request) error {
+		return attending(d, sessionActionHandler(d, func(s *provider.Service, r *http.Request) error {
 			return s.RemoveSession(r.Context(), sessionRef(r))
-		})
+		}))
 	})
 }
 
@@ -349,5 +354,31 @@ func sessionActionHandler(d Deps, action func(*provider.Service, *http.Request) 
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// viewedHandler records that the user looked at a session in a client, for
+// which nothing else reaches the daemon. It does nothing but answer: attending
+// reports the attention.
+func viewedHandler(d Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ref := sessionRef(r)
+		ws, err := d.Store.Workstream(ref.ProjectID, ref.WorkstreamID)
+		if err == nil && slices.ContainsFunc(ws.Sessions, func(s domain.Session) bool { return s.ID == ref.SessionID }) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		jsonError(w, "no such session", http.StatusNotFound)
+	}
+}
+
+// attending reports attention to the request's session when handler succeeds.
+func attending(d Deps, handler http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		recorder := &responseRecorder{ResponseWriter: w}
+		handler(recorder, r)
+		if d.Attend != nil && (recorder.status == 0 || recorder.status/100 == 2) {
+			d.Attend(sessionRef(r))
+		}
 	}
 }
