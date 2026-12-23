@@ -135,6 +135,8 @@ type hostBridges struct {
 	outdated map[string][]string
 	// imageInboxes is whether each session may have the image inbox, as the inventory last listed it (image.go).
 	imageInboxes map[string]bool
+	// reported is what the reconciler was last handed of each project's sessions, by project ID (reportBridges).
+	reported map[string][]provider.DiscoveredSession
 }
 
 // guard is called with b.mu held. Retain guards after removal so an old poll
@@ -210,7 +212,7 @@ func NewWithBridge(cli CLI, runtime BridgeRuntime, path string) (*Provider, erro
 	bridges := &hostBridges{
 		runtime: runtime, path: path, records: map[string]bridgeRecord{}, observed: map[string]domain.Session{},
 		restarting: map[string]restartProjection{}, outdated: map[string][]string{},
-		imageInboxes: map[string]bool{},
+		imageInboxes: map[string]bool{}, reported: map[string][]provider.DiscoveredSession{},
 	}
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -734,13 +736,10 @@ func (p *Provider) sampleBridges(ctx context.Context, agents map[string]string, 
 
 // projectBridges reports the current records without fresh I/O, so
 // watch-triggered projection never waits for a capture. projects is the store
-// snapshot ownership is matched against.
-func (p *Provider) projectBridges(project provider.ProjectRef, projects []domain.Project) []provider.DiscoveredSession {
+// snapshot ownership is matched against, and imageInbox what the CLI said of
+// the image inbox. Called with bridges.mu held.
+func (p *Provider) projectBridges(project provider.ProjectRef, projects []domain.Project, imageInbox bool) []provider.DiscoveredSession {
 	bridges := p.bridges
-	// Asked before taking bridges.mu: the CLI's own lock is held while it checks a new binary.
-	imageInbox := p.cli.ImageInbox()
-	bridges.mu.Lock()
-	defer bridges.mu.Unlock()
 	var out []provider.DiscoveredSession
 	for _, id := range slices.Sorted(maps.Keys(bridges.records)) {
 		record := bridges.records[id]
@@ -754,7 +753,8 @@ func (p *Provider) projectBridges(project provider.ProjectRef, projects []domain
 		}
 		out = append(out, provider.DiscoveredSession{WorkingDir: record.Container.Directory, Session: bridges.published(session, record, imageInbox)})
 	}
-	for name, restarting := range bridges.restarting {
+	for _, name := range slices.Sorted(maps.Keys(bridges.restarting)) {
+		restarting := bridges.restarting[name]
 		restarted := Container{Directory: restarting.workingDir, ProjectDir: restarting.projectDir}
 		if !p.ownsContainerIn(projects, project, restarted) {
 			continue
@@ -765,14 +765,39 @@ func (p *Provider) projectBridges(project provider.ProjectRef, projects []domain
 	return out
 }
 
+// reportBridges hands the reconciler the project's sessions: it keeps what it returns as what the reconciler
+// last knew of the project, and reports whether that differs from what it knew before. The watcher's poll asks
+// this to find a change, so it also sees a state that only a reconcile between two polls handed over.
+func (p *Provider) reportBridges(project provider.ProjectRef, projects []domain.Project) ([]provider.DiscoveredSession, bool) {
+	bridges := p.bridges
+	// Asked before taking bridges.mu: the CLI's own lock is held while it checks a new binary.
+	imageInbox := p.cli.ImageInbox()
+	bridges.mu.Lock()
+	defer bridges.mu.Unlock()
+	out := p.projectBridges(project, projects, imageInbox)
+	changed := !reflect.DeepEqual(bridges.reported[project.ID], out)
+	bridges.reported[project.ID] = slices.Clone(out)
+	return out, changed
+}
+
+// forgetReported drops what the reconciler was handed of projects that are gone, so one added again is
+// reported anew.
+func (b *hostBridges) forgetReported(projects []provider.ProjectRef) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	maps.DeleteFunc(b.reported, func(projectID string, _ []provider.DiscoveredSession) bool {
+		return !slices.ContainsFunc(projects, func(project provider.ProjectRef) bool { return project.ID == projectID })
+	})
+}
+
 func (p *Provider) DiscoverWatchedSessions(_ context.Context, project provider.ProjectRef) ([]provider.DiscoveredSession, error) {
-	return p.projectBridges(project, p.storeProjects()), nil
+	out, _ := p.reportBridges(project, p.storeProjects())
+	return out, nil
 }
 
 // changeDetector returns the poll Watch runs each period, reporting whether
 // anything the reconciler projects changed.
 func (p *Provider) changeDetector() func(context.Context) bool {
-	previous := map[string][]provider.DiscoveredSession{}
 	return func(ctx context.Context) bool {
 		if p.store == nil {
 			return false
@@ -783,21 +808,17 @@ func (p *Provider) changeDetector() func(context.Context) bool {
 		for _, project := range snapshot {
 			projects = append(projects, refOf(project))
 		}
+		// Forgotten before sampling, which takes a while, so a project added meanwhile keeps what its reconcile
+		// is handed.
+		p.bridges.forgetReported(projects)
 		// A directory owned by two projects is still one target to sample per tick.
 		p.sampleBridges(ctx, p.detectionAgents(), func(container Container) bool {
 			return slices.ContainsFunc(projects, func(project provider.ProjectRef) bool { return p.ownsContainerIn(snapshot, project, container) })
 		}, true)
-		for id := range previous {
-			if !slices.ContainsFunc(projects, func(project provider.ProjectRef) bool { return project.ID == id }) {
-				delete(previous, id)
-			}
-		}
 		changed := false
 		for _, project := range projects {
-			out := p.projectBridges(project, snapshot)
-			if !reflect.DeepEqual(previous[project.ID], out) {
+			if _, differs := p.reportBridges(project, snapshot); differs {
 				changed = true
-				previous[project.ID] = out
 			}
 		}
 		return changed

@@ -254,6 +254,9 @@ container is Enclave's to manage.
   Why: the default container stays free for the next `enclave` start in a terminal. A restart or
   Continue of an ended session whose container runs again (a new `enclave` start in a terminal) is
   refused (`409`) and stops nothing; the next inventory check adopts the new session.
+- **Changes:** the watcher measures a change against what it last handed the reconciler
+  (`reportBridges` in `provider/enclave/bridge.go`). Why: a full pass between two polls samples
+  the sessions too, and can hand over a state that no poll saw.
 - **Allow all network access** in the Container settings passes `--allow-all-network`, or
   `--allow-all-network=false` to restrict a session whose Enclave config allows all network. It
   defaults to the config's `allow_all_network`. While it is on, Extra allowed domains is greyed out

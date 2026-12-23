@@ -567,8 +567,9 @@ func TestRecoveryBudgetsInventoryAndReattachButNotCleanup(t *testing.T) {
 			if shared := effectDeadline.Equal(inventoryDeadline); shared != (status == "running") {
 				t.Fatalf("%s effect deadline=%v inventory=%v; want shared only for reattach", status, effectDeadline, inventoryDeadline)
 			}
-			if got := p.projectBridges(project, p.storeProjects())[0].Session; got.State != domain.SessionUnknown {
-				t.Fatalf("failed recovery reported as complete: %+v", got)
+			handed, err := p.DiscoverWatchedSessions(context.Background(), project)
+			if err != nil || len(handed) != 1 || handed[0].Session.State != domain.SessionUnknown {
+				t.Fatalf("failed recovery reported as complete: %+v err=%v", handed, err)
 			}
 		})
 	}
@@ -632,6 +633,136 @@ func TestChangeDetectorDropsRemovedProjects(t *testing.T) {
 	}
 	if !tick(context.Background()) {
 		t.Fatal("removed project's stale baseline suppressed its new observation")
+	}
+}
+
+// A restart can finish between two polls, and the reconcile after it hands the store a state that no poll saw.
+func TestChangeDetectorComparesWithWhatTheReconcilerWasHanded(t *testing.T) {
+	tests := []struct {
+		name     string
+		discover func(*Provider, provider.ProjectRef) ([]provider.DiscoveredSession, error)
+	}{
+		{"a full discovery that samples the bridge before the agent draws", func(enclaveProvider *Provider, project provider.ProjectRef) ([]provider.DiscoveredSession, error) {
+			return enclaveProvider.DiscoverSessions(context.Background(), project)
+		}},
+		{"a watched discovery right after the restart", func(enclaveProvider *Provider, project provider.ProjectRef) ([]provider.DiscoveredSession, error) {
+			return enclaveProvider.DiscoverWatchedSessions(context.Background(), project)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			enclaveProvider, _, bridge, project := bridgeProvider(t)
+			created := createBridge(t, enclaveProvider, project)
+			poll := enclaveProvider.changeDetector()
+			poll(context.Background())
+
+			run, err := restartOf(enclaveProvider, project, created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bridge.mu.Lock()
+			bridge.snap = sbridge.Snapshot{}
+			bridge.mu.Unlock()
+			if err := run(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			handed, err := tt.discover(enclaveProvider, project)
+			if err != nil || len(handed) != 1 || handed[0].Session.State != domain.SessionRunning {
+				t.Fatalf("handed %+v err=%v; want the session running", handed, err)
+			}
+
+			bridge.mu.Lock()
+			bridge.snap = sbridge.Snapshot{Screen: "Ready", OSCTitle: "✳ Codex"}
+			bridge.mu.Unlock()
+			if !poll(context.Background()) {
+				t.Fatal("the poll reported no change, so the store keeps the session running")
+			}
+			handed, err = enclaveProvider.DiscoverWatchedSessions(context.Background(), project)
+			if err != nil || len(handed) != 1 || handed[0].Session.State != domain.SessionIdle {
+				t.Fatalf("handed %+v err=%v; want the session idle", handed, err)
+			}
+			if poll(context.Background()) {
+				t.Fatal("a poll after the reconciler caught up reported a change")
+			}
+		})
+	}
+}
+
+func TestChangeDetectorKeepsRestartingSessionsInOrder(t *testing.T) {
+	enclaveProvider, cli, _, project := bridgeProvider(t)
+	cli.runBase = "enclave-codex-0123456789ab"
+	sessions := []domain.Session{createBridge(t, enclaveProvider, project), createBridge(t, enclaveProvider, project)}
+	if sessions[0].ID == sessions[1].ID {
+		t.Fatalf("both sessions are %s; want two", sessions[0].ID)
+	}
+
+	// Each restart waits in Enclave's run, with its session restarting.
+	running, release := make(chan struct{}), make(chan struct{})
+	cli.onRun = func() {
+		running <- struct{}{}
+		<-release
+	}
+	ended := make(chan error, len(sessions))
+	for _, session := range sessions {
+		run, err := restartOf(enclaveProvider, project, session.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { ended <- run(context.Background()) }()
+	}
+	for range sessions {
+		select {
+		case <-running:
+		case err := <-ended:
+			t.Fatalf("a restart ended before Enclave ran its session: %v", err)
+		}
+	}
+
+	poll := enclaveProvider.changeDetector()
+	poll(context.Background())
+	for range 50 {
+		if poll(context.Background()) {
+			t.Fatal("a poll reported a change while both sessions went on restarting")
+		}
+	}
+
+	close(release)
+	for range sessions {
+		if err := <-ended; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A project added while a poll samples is handed its sessions by the reconcile that follows the add.
+func TestChangeDetectorKeepsWhatAProjectAddedDuringAPollWasHanded(t *testing.T) {
+	enclaveProvider, _, runtime, project := bridgeProvider(t)
+	createBridge(t, enclaveProvider, project)
+	poll := enclaveProvider.changeDetector()
+	poll(context.Background())
+
+	// The added project's workstream runs in the first project's directory, so it owns the session too.
+	added := domain.Project{ID: "q", Path: t.TempDir(), Workstreams: []domain.Workstream{{ID: "ws-q", WorkingDir: project.Path, Sessions: []domain.Session{}}}}
+	var adding atomic.Bool
+	enclaveProvider.bridges.runtime = controlledBridge{BridgeRuntime: runtime, snapshot: func(ctx context.Context, target string) (sbridge.Snapshot, error) {
+		if adding.CompareAndSwap(false, true) {
+			if err := enclaveProvider.store.AddProject(&added); err != nil {
+				t.Error(err)
+			}
+			if _, err := enclaveProvider.DiscoverSessions(ctx, provider.ProjectRef{ID: added.ID, Path: added.Path}); err != nil {
+				t.Error(err)
+			}
+		}
+		return runtime.Snapshot(ctx, target)
+	}}
+	if poll(context.Background()) {
+		t.Fatal("the poll during the add reported a change")
+	}
+	if !adding.Load() {
+		t.Fatal("the poll sampled no session, so the project was never added")
+	}
+	if poll(context.Background()) {
+		t.Fatal("the poll after the add reported a change, though the reconciler was handed the project's sessions")
 	}
 }
 

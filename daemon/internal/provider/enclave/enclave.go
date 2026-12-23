@@ -436,7 +436,8 @@ func (p *Provider) OpenShell(ctx context.Context, ref provider.SessionRef) (prov
 func (p *Provider) DiscoverSessions(ctx context.Context, project provider.ProjectRef) ([]provider.DiscoveredSession, error) {
 	projects := p.storeProjects()
 	p.sampleBridges(ctx, p.detectionAgents(), func(container Container) bool { return p.ownsContainerIn(projects, project, container) }, false)
-	return p.projectBridges(project, projects), nil
+	out, _ := p.reportBridges(project, projects)
+	return out, nil
 }
 
 func (p *Provider) storeProjects() []domain.Project {
