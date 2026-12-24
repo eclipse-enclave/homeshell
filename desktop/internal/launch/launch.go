@@ -51,7 +51,11 @@ type ensureResult struct {
 // ResolveURL asks the CLI to ensure a daemon is running and returns the loopback
 // URL the webview should load.
 func ResolveURL(runner Runner) (string, error) {
-	out, err := runner.Run(ensureArgs(os.Getenv)...)
+	return resolveURL(runner, os.Getenv)
+}
+
+func resolveURL(runner Runner, lookupEnv func(string) string) (string, error) {
+	out, err := runner.Run(ensureArgs(lookupEnv)...)
 	if err != nil {
 		return "", fmt.Errorf("ensuring daemon is running: %w", err)
 	}

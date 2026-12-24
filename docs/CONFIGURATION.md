@@ -199,6 +199,26 @@ The desktop app zooms like a browser, from 50% to 300% in 10% steps:
 - On macOS, Ctrl + these keys still reach the page (e.g. a terminal), as in Safari. Zoom needs
   macOS 11 or later.
 
+## Launch agent (macOS)
+
+On its first launch, HomeShell.app asks whether to keep HomeShell running in the background.
+Agreeing installs the daemon's launch agent; the HomeShell menu's **Run in Background** turns it
+on and off later, and [`homeshell service`](#service) does the same from a terminal. How it
+behaves is in [ARCHITECTURE.md](ARCHITECTURE.md#launch-agent-macos).
+
+- The agent is `~/Library/LaunchAgents/org.eclipse.homeshell.daemon.plist`, so it shows in
+  LaunchControl and in System Settings → General → Login Items. Turning it off there makes
+  HomeShell start the daemon directly again.
+- **Environment.** The agent's daemon gets `launchd`'s user environment and the property list's
+  `EnvironmentVariables`, whoever starts it, not the environment of the terminal that ran
+  `ensure-running`. Add variables such as `PATH`, `HOMESHELL_LOG_LEVEL` or `CLAUDE_CONFIG_DIR` to
+  the property list, for instance in LaunchControl; reinstalling keeps them. Without its own
+  `PATH`, the daemon finds agents on the user domain's, which
+  `sudo launchctl config user path <path>` sets from the next restart.
+- `service install` run without `--home-dir` records the terminal's `XDG_DATA_HOME`, if set, so the
+  agent's daemon uses the same data directory.
+- It logs to `daemon.log` in the data directory, as a daemon `ensure-running` spawns does.
+
 ## Command-line flags
 
 `homeshell` is one binary with verbs. `homeshell <verb> -h` prints a verb's flags. Flags take one
@@ -250,6 +270,19 @@ Every verb that talks to a running daemon (`agent`, `config`, `events`, `project
 | `events` | `--heartbeats` | `false` | Also print the idle heartbeat events |
 
 `update` takes no flags; it asks the daemon of the default data directory to update itself.
+
+### service
+
+Runs the daemon as a [launch agent](#launch-agent-macos). macOS only; elsewhere every subcommand
+says it is not supported yet.
+
+| Subcommand | Flag | Default | Effect |
+|---|---|---|---|
+| `install` | `--home-dir` | platform default | Data directory the agent's daemon uses, recorded as an absolute path |
+| `install` | `--addr` | `127.0.0.1:8420` | Listen address of the agent's daemon |
+| `status` | `--json` | `false` | Print `{installed, loaded, running, pid, binary, binaryExists, homeDir, addr}` |
+
+`remove` takes no flags.
 
 ### project
 

@@ -31,9 +31,28 @@ static const NSInteger appmenuTag = 0x484f4d45;
 }
 @end
 
+// Runs the Run in Background item: AppKit asks it for the item's
+// state each time the menu opens, and sends it the item's action.
+@interface HomeShellBackgroundTarget : NSObject <NSMenuItemValidation>
+- (void)toggleRunInBackground:(id)sender;
+@end
+
+@implementation HomeShellBackgroundTarget
+- (void)toggleRunInBackground:(id)sender {
+  appmenuBackgroundToggle();
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+  int state = appmenuBackgroundState();
+  item.state = state == 2 ? NSControlStateValueOn : NSControlStateValueOff;
+  return state != 0;
+}
+@end
+
 // Menu items and the Apple event manager hold their target weakly, so the quit
-// target lives for the process.
+// and background targets live for the process.
 static HomeShellQuitTarget *quitTarget;
+static HomeShellBackgroundTarget *backgroundTarget;
 static NSMenu *menuBar;
 static NSMenu *currentMenu;
 static NSMenu *windowsMenu;
@@ -47,6 +66,9 @@ void appmenuBegin(void) {
     [NSApplication sharedApplication];
     if (quitTarget == nil) {
       quitTarget = [[HomeShellQuitTarget alloc] init];
+    }
+    if (backgroundTarget == nil) {
+      backgroundTarget = [[HomeShellBackgroundTarget alloc] init];
     }
     [menuBar release];
     menuBar = [[NSMenu alloc] initWithTitle:@""];
@@ -79,6 +101,8 @@ void appmenuAddItem(const char *title, const char *action, const char *key, unsi
     item.tag = appmenuTag;
     if (selector == @selector(quit:)) {
       item.target = quitTarget;
+    } else if (selector == @selector(toggleRunInBackground:)) {
+      item.target = backgroundTarget;
     }
     [currentMenu addItem:item];
   }
@@ -160,5 +184,32 @@ bool appmenuDispatchQuitAppleEvent(void) {
                                                                         handlerRefCon:&reply];
     AEDisposeDesc(&reply);
     return err == noErr;
+  }
+}
+
+static NSMenuItem *backgroundItem(void) {
+  for (NSMenuItem *holder in [NSApp mainMenu].itemArray) {
+    for (NSMenuItem *item in holder.submenu.itemArray) {
+      if (item.action == @selector(toggleRunInBackground:)) {
+        return item;
+      }
+    }
+  }
+  return nil;
+}
+
+bool appmenuValidateBackground(bool *checked) {
+  @autoreleasepool {
+    NSMenuItem *item = backgroundItem();
+    BOOL enabled = [backgroundTarget validateMenuItem:item];
+    *checked = item.state == NSControlStateValueOn;
+    return enabled;
+  }
+}
+
+void appmenuPerformBackground(void) {
+  @autoreleasepool {
+    NSMenuItem *item = backgroundItem();
+    [NSApp sendAction:item.action to:item.target from:item];
   }
 }

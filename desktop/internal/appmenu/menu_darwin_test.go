@@ -51,7 +51,7 @@ func onMain(work func()) {
 func TestInstallPutsTheStandardMenusInTheMenuBar(t *testing.T) {
 	var installed []Menu
 	onMain(func() {
-		Install("HomeShell", func() {})
+		Install("HomeShell", func() {}, Background{})
 		installed = installedMenus()
 	})
 	want := Standard("HomeShell")
@@ -65,7 +65,7 @@ func TestCommandQCallsTheQuitFunction(t *testing.T) {
 	quits := 0
 	var handled bool
 	onMain(func() {
-		Install("HomeShell", func() { quits++ })
+		Install("HomeShell", func() { quits++ }, Background{})
 		handled = performKeyEquivalent("q", Command)
 	})
 	if !handled {
@@ -79,8 +79,8 @@ func TestCommandQCallsTheQuitFunction(t *testing.T) {
 func TestInstallingAgainReplacesTheQuitFunction(t *testing.T) {
 	first, second := 0, 0
 	onMain(func() {
-		Install("HomeShell", func() { first++ })
-		Install("HomeShell", func() { second++ })
+		Install("HomeShell", func() { first++ }, Background{})
+		Install("HomeShell", func() { second++ }, Background{})
 		performKeyEquivalent("q", Command)
 	})
 	if first != 0 || second != 1 {
@@ -94,7 +94,7 @@ func TestQuitAppleEventCallsTheQuitFunction(t *testing.T) {
 	quits := 0
 	var handled bool
 	onMain(func() {
-		Install("HomeShell", func() { quits++ })
+		Install("HomeShell", func() { quits++ }, Background{})
 		handled = dispatchQuitAppleEvent()
 	})
 	if !handled {
@@ -102,5 +102,55 @@ func TestQuitAppleEventCallsTheQuitFunction(t *testing.T) {
 	}
 	if quits != 1 {
 		t.Errorf("quit function called %d times, want 1", quits)
+	}
+}
+
+func TestBackgroundItemShowsTheState(t *testing.T) {
+	for _, tt := range []struct {
+		state            BackgroundState
+		enabled, checked bool
+	}{
+		{BackgroundDisabled, false, false},
+		{BackgroundOff, true, false},
+		{BackgroundOn, true, true},
+	} {
+		var enabled, checked bool
+		onMain(func() {
+			Install("HomeShell", func() {}, Background{
+				State:  func() BackgroundState { return tt.state },
+				Toggle: func() {},
+			})
+			enabled, checked = validateBackgroundItem()
+		})
+		if enabled != tt.enabled || checked != tt.checked {
+			t.Errorf("state %d: (enabled, checked) = (%t, %t), want (%t, %t)",
+				tt.state, enabled, checked, tt.enabled, tt.checked)
+		}
+	}
+}
+
+func TestBackgroundItemCallsToggle(t *testing.T) {
+	toggles := 0
+	onMain(func() {
+		Install("HomeShell", func() {}, Background{
+			State:  func() BackgroundState { return BackgroundOff },
+			Toggle: func() { toggles++ },
+		})
+		performBackgroundItem()
+	})
+	if toggles != 1 {
+		t.Errorf("toggle called %d times, want 1", toggles)
+	}
+}
+
+func TestBackgroundItemWithoutCallbacksIsDisabled(t *testing.T) {
+	var enabled, checked bool
+	onMain(func() {
+		Install("HomeShell", func() {}, Background{})
+		enabled, checked = validateBackgroundItem()
+		performBackgroundItem()
+	})
+	if enabled || checked {
+		t.Errorf("(enabled, checked) = (%t, %t), want (false, false)", enabled, checked)
 	}
 }

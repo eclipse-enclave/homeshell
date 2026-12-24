@@ -7,9 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/eclipsesource/homeshell/daemon/internal/daemonstate"
+	"github.com/eclipsesource/homeshell/daemon/internal/launchagent"
 	"github.com/eclipsesource/homeshell/daemon/internal/persist"
 )
 
@@ -58,7 +61,7 @@ func runEnsureRunning(env Env, args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), *timeoutFlag)
 	defer cancel()
 
-	st, spawned, err := ensureRunning(ctx, *homeDirFlag, *addrFlag)
+	st, spawned, err := ensureRunning(ctx, *homeDirFlag, *addrFlag, env.Stderr)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "homeshell: %v\n", err)
 		return 1
@@ -68,10 +71,12 @@ func runEnsureRunning(env Env, args []string) int {
 }
 
 // ensureRunning attaches to a discovered live daemon, else clears a stale state
-// file, spawns a daemon, and waits until it answers. The bool reports whether
-// this call spawned the daemon. addr, if non-empty, is forwarded to a spawned
-// daemon's -addr flag (ignored when attaching to an already-running one).
-func ensureRunning(ctx context.Context, homeDir, addr string) (daemonstate.State, bool, error) {
+// file, starts a daemon, and waits until it answers. It starts the launch agent
+// when one serves this data directory and address, and spawns a daemon
+// otherwise, or when launchd refuses, which it reports on warn. The bool reports
+// whether this call started the daemon. addr, if non-empty, is forwarded to a
+// spawned daemon's -addr flag (ignored when attaching to an already-running one).
+func ensureRunning(ctx context.Context, homeDir, addr string, warn io.Writer) (daemonstate.State, bool, error) {
 	st, phase, err := discoverPhase(ctx)
 	if err != nil {
 		return daemonstate.State{}, false, err
@@ -89,22 +94,94 @@ func ensureRunning(ctx context.Context, homeDir, addr string) (daemonstate.State
 			return daemonstate.State{}, false, fmt.Errorf("removing stale state file: %w", err)
 		}
 	}
-	child, err := spawnDaemon(homeDir, addr)
-	if err != nil {
-		return daemonstate.State{}, false, fmt.Errorf("spawning daemon: %w", err)
+	child, viaAgent := startAgent(homeDir, addr, warn)
+	if !viaAgent {
+		spawned, err := spawnDaemon(homeDir, addr)
+		if err != nil {
+			return daemonstate.State{}, false, fmt.Errorf("spawning daemon: %w", err)
+		}
+		child = spawned
 	}
 	st, err = waitForRunning(ctx, child)
+	if err != nil && viaAgent && hasDied(child) {
+		fmt.Fprintf(warn, "homeshell: the launch agent's daemon did not start (%s); starting the daemon directly\n",
+			child.exitReason())
+		spawned, spawnErr := spawnDaemon(homeDir, addr)
+		if spawnErr != nil {
+			return daemonstate.State{}, false, fmt.Errorf("spawning daemon: %w", spawnErr)
+		}
+		st, err = waitForRunning(ctx, spawned)
+	}
 	if err != nil {
 		return daemonstate.State{}, false, err
 	}
 	return st, true, nil
 }
 
+// startAgent starts the launch agent's daemon when the agent serves homeDir and
+// addr. It reports false when there is no such agent or launchd refuses to start
+// it, for instance because the user turned HomeShell off in Login Items.
+func startAgent(homeDir, addr string, warn io.Writer) (startedDaemon, bool) {
+	if serviceGOOS != "darwin" {
+		return nil, false
+	}
+	_, spec, installed, err := installedAgent()
+	if !installed || err != nil || spec.Addr != addr {
+		return nil, false
+	}
+	requested := homeDir
+	if requested == "" {
+		if requested, err = persist.DefaultDir(); err != nil {
+			return nil, false
+		}
+	}
+	if requested, err = filepath.Abs(requested); err != nil {
+		return nil, false
+	}
+	if agentDir, err := spec.DataDir(); err != nil || agentDir != requested {
+		return nil, false
+	}
+	if _, err := os.Stat(spec.Binary); err != nil {
+		fmt.Fprintf(warn, "homeshell: the launch agent's binary %s is missing; starting the daemon directly\n",
+			spec.Binary)
+		return nil, false
+	}
+	path, _ := agentPath()
+	launchctl := newLaunchctl()
+	child, err := loadAndKickstart(launchctl, path, spec.LogPath)
+	if err != nil {
+		fmt.Fprintf(warn, "homeshell: the launch agent did not start (%v); starting the daemon directly\n", err)
+		return nil, false
+	}
+	return child, true
+}
+
+func loadAndKickstart(launchctl launchagent.Launchctl, path, logPath string) (startedDaemon, error) {
+	job, err := launchctl.Print()
+	if err != nil {
+		return nil, err
+	}
+	if !job.Loaded {
+		if err := launchctl.Bootstrap(path); err != nil {
+			return nil, err
+		}
+	}
+	return kickstartAgent(launchctl, logPath)
+}
+
+// startedDaemon is a daemon this call started, by spawning it or through
+// launchd, as waitForRunning watches it.
+type startedDaemon interface {
+	died() <-chan struct{}
+	exitReason() string
+	logHint() string
+}
+
 // waitForRunning polls the discovery seam until a reachable daemon is found, the
 // spawned daemon dies, or the context deadline elapses. Watching the child means
 // a daemon that refuses to start (a held port, most often) reports its own error
 // straight away instead of hiding behind the full -timeout.
-func waitForRunning(ctx context.Context, child *spawnedDaemon) (daemonstate.State, error) {
+func waitForRunning(ctx context.Context, child startedDaemon) (daemonstate.State, error) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {

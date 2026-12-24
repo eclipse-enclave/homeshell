@@ -48,6 +48,9 @@ HomeShell runs the agents; it doesn't ship them. Install at least one agent CLI 
   running one, and opens the UI in a window. On Linux the shell is `bin/homeshell-desktop`; on
   macOS, `make app-macos` builds `bin/HomeShell.app` to open from Finder or the Dock. From a
   release package, launch HomeShell from your app menu.
+- **On macOS**, the app first asks whether to keep HomeShell running in the background. Agree,
+  and your sessions keep running after you quit it, even if you stop it from the Dock. The
+  [launch agent](docs/CONFIGURATION.md#launch-agent-macos) section explains it.
 
 `homeshell status` shows where a daemon runs and `homeshell stop` stops it. `homeshell update`
 installs a newer release, so it has nothing to fetch until the first one is published. Flags,

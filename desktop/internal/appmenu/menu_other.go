@@ -11,4 +11,4 @@ package appmenu
 
 // Install does nothing outside macOS, where the window manager handles quitting
 // and the webview handles editing shortcuts itself.
-func Install(appName string, quit func()) {}
+func Install(appName string, quit func(), background Background) {}

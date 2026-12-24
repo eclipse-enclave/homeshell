@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/eclipsesource/homeshell/daemon/internal/daemonstate"
+	"github.com/eclipsesource/homeshell/daemon/internal/launchagent"
 	"github.com/eclipsesource/homeshell/daemon/internal/persist"
 )
 
@@ -49,6 +50,9 @@ func runStatus(env Env, args []string) int {
 	switch phase {
 	case daemonRunning:
 		writeRunning(env.Stdout, st)
+		if agentServes(st.PID) {
+			fmt.Fprintf(env.Stdout, "  launchd:    %s\n", launchagent.Label)
+		}
 		return 0
 	case daemonStale:
 		fmt.Fprintf(env.Stdout, "not running (stale state file for pid %d at %s)\n", st.PID, statePath())
@@ -68,6 +72,15 @@ func writeRunning(w io.Writer, st daemonstate.State) {
 	if st.StatePath != "" {
 		fmt.Fprintf(w, "  state:      %s\n", st.StatePath)
 	}
+}
+
+// agentServes reports whether the daemon with pid is the launch agent's.
+func agentServes(pid int) bool {
+	if serviceGOOS != "darwin" {
+		return false
+	}
+	job, err := newLaunchctl().Print()
+	return err == nil && job.Running && job.PID == pid
 }
 
 // statePath is the state file location for messages, or a placeholder if it

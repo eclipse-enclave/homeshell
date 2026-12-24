@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/eclipsesource/homeshell/daemon/internal/daemonstate"
+	"github.com/eclipsesource/homeshell/daemon/internal/launchagent"
 	"github.com/eclipsesource/homeshell/daemon/internal/persist"
 )
 
@@ -52,6 +56,7 @@ type spawnCall struct {
 // behaves as it does for a daemon that is still starting up.
 func stubSpawn(t *testing.T) *spawnCall {
 	t.Helper()
+	isolateLaunchAgent(t)
 	orig := spawnDaemon
 	t.Cleanup(func() { spawnDaemon = orig })
 	call := &spawnCall{}
@@ -75,7 +80,7 @@ func TestEnsureRunningAttachesWithoutSpawning(t *testing.T) {
 	stubDiscover(t, daemonRunning)
 	spawned := stubSpawn(t)
 
-	st, didSpawn, err := ensureRunning(context.Background(), "", "")
+	st, didSpawn, err := ensureRunning(context.Background(), "", "", io.Discard)
 	if err != nil {
 		t.Fatalf("ensureRunning: %v", err)
 	}
@@ -92,7 +97,7 @@ func TestEnsureRunningSpawnsWhenAbsent(t *testing.T) {
 	stubDiscover(t, daemonNone, daemonRunning)
 	spawned := stubSpawn(t)
 
-	st, didSpawn, err := ensureRunning(context.Background(), "", "")
+	st, didSpawn, err := ensureRunning(context.Background(), "", "", io.Discard)
 	if err != nil {
 		t.Fatalf("ensureRunning: %v", err)
 	}
@@ -113,7 +118,7 @@ func TestEnsureRunningRefusesWhenStaleDaemonAlive(t *testing.T) {
 	stubProcessAlive(t, true)
 	spawned := stubSpawn(t)
 
-	if _, _, err := ensureRunning(context.Background(), "", ""); err == nil {
+	if _, _, err := ensureRunning(context.Background(), "", "", io.Discard); err == nil {
 		t.Fatal("ensureRunning: expected an error when a stale daemon is still alive")
 	}
 	if spawned.called {
@@ -127,7 +132,7 @@ func TestEnsureRunningSpawnsWhenStaleDaemonDead(t *testing.T) {
 	stubProcessAlive(t, false)
 	spawned := stubSpawn(t)
 
-	st, didSpawn, err := ensureRunning(context.Background(), "", "")
+	st, didSpawn, err := ensureRunning(context.Background(), "", "", io.Discard)
 	if err != nil {
 		t.Fatalf("ensureRunning: %v", err)
 	}
@@ -146,7 +151,7 @@ func TestEnsureRunningTimesOutWhenNeverReady(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if _, _, err := ensureRunning(ctx, "", ""); err == nil {
+	if _, _, err := ensureRunning(ctx, "", "", io.Discard); err == nil {
 		t.Fatal("ensureRunning: expected a timeout error when the daemon never becomes ready")
 	}
 }
@@ -533,4 +538,279 @@ func TestEnsureRunningVerb(t *testing.T) {
 			}
 		}
 	})
+}
+
+// stubAgent installs a launch agent for the given data directory and address
+// in a temporary folder, with a fake launchctl that knows it. An empty homeDir
+// is the default data directory, which the agent and the test's environment
+// both take from an XDG_DATA_HOME made for the test: the default without one
+// is the agent's only on macOS.
+func stubAgent(t *testing.T, homeDir, addr string) *fakeLaunchctl {
+	t.Helper()
+	launchctl := &fakeLaunchctl{job: launchagent.Job{Loaded: true}}
+	plist := filepath.Join(t.TempDir(), launchagent.Label+".plist")
+	binary := filepath.Join(t.TempDir(), "homeshell")
+	if err := os.WriteFile(binary, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spec := launchagent.Spec{Binary: binary, HomeDir: homeDir, Addr: addr,
+		LogPath: filepath.Join(t.TempDir(), "daemon.log")}
+	t.Setenv("XDG_DATA_HOME", "")
+	if homeDir == "" {
+		xdg := t.TempDir()
+		t.Setenv("XDG_DATA_HOME", xdg)
+		spec.Env = map[string]string{"XDG_DATA_HOME": xdg}
+	}
+	if err := os.WriteFile(plist, launchagent.Render(spec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origGOOS, origPath, origRead, origLaunchctl := serviceGOOS, agentPath, readAgent, newLaunchctl
+	t.Cleanup(func() { serviceGOOS, agentPath, readAgent, newLaunchctl = origGOOS, origPath, origRead, origLaunchctl })
+	serviceGOOS = "darwin"
+	agentPath = func() (string, error) { return plist, nil }
+	readAgent = func(path string) (launchagent.Spec, error) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return launchagent.Spec{}, err
+		}
+		return launchagent.Parse(data)
+	}
+	newLaunchctl = func() launchagent.Launchctl { return launchctl }
+	return launchctl
+}
+
+// stubDiscoverAfterSpawn reports no daemon until spawn has been called, then a
+// running one.
+func stubDiscoverAfterSpawn(t *testing.T, spawn *spawnCall) {
+	t.Helper()
+	orig := discoverPhase
+	t.Cleanup(func() { discoverPhase = orig })
+	discoverPhase = func(context.Context) (daemonstate.State, daemonPhase, error) {
+		if spawn.called {
+			return daemonstate.State{Address: "127.0.0.1:8420"}, daemonRunning, nil
+		}
+		return daemonstate.State{}, daemonNone, nil
+	}
+}
+
+func TestEnsureRunningFallsBackWhenTheAgentsDaemonExits(t *testing.T) {
+	spawn := stubSpawn(t)
+	stubDiscoverAfterSpawn(t, spawn)
+	launchctl := stubAgent(t, "", "")
+	launchctl.exitOnStart = true
+	var warn strings.Builder
+
+	if _, _, err := ensureRunning(context.Background(), "", "", &warn); err != nil {
+		t.Fatal(err)
+	}
+	if !spawn.called {
+		t.Error("did not spawn a daemon after the agent's daemon exited")
+	}
+	for _, want := range []string{"homeshell: the launch agent's daemon did not start (", "78: EX_CONFIG",
+		"; starting the daemon directly"} {
+		if !strings.Contains(warn.String(), want) {
+			t.Errorf("warning = %q, want it to contain %q", warn.String(), want)
+		}
+	}
+}
+
+func TestEnsureRunningFallsBackWhenTheAgentsBinaryIsGone(t *testing.T) {
+	stubDiscover(t, daemonNone, daemonRunning)
+	spawn := stubSpawn(t)
+	launchctl := stubAgent(t, "", "")
+	spec, _ := readAgent(mustAgentPath(t))
+	if err := os.Remove(spec.Binary); err != nil {
+		t.Fatal(err)
+	}
+	var warn strings.Builder
+
+	if _, _, err := ensureRunning(context.Background(), "", "", &warn); err != nil {
+		t.Fatal(err)
+	}
+	if !spawn.called || len(launchctl.calls) != 0 {
+		t.Errorf("spawned %t, launchctl calls %q; want a spawn and no launchctl", spawn.called, launchctl.calls)
+	}
+	if !strings.Contains(warn.String(), spec.Binary) {
+		t.Errorf("warning = %q, want it to name the missing binary", warn.String())
+	}
+}
+
+func TestEnsureRunningMatchesTheAgentByDataDirectory(t *testing.T) {
+	t.Run("XDG_DATA_HOME points elsewhere", func(t *testing.T) {
+		stubDiscover(t, daemonNone, daemonRunning)
+		spawn := stubSpawn(t)
+		launchctl := stubAgent(t, "", "")
+		t.Setenv("XDG_DATA_HOME", "/xdg")
+		if _, _, err := ensureRunning(context.Background(), "", "", io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if !spawn.called || len(launchctl.calls) != 0 {
+			t.Errorf("spawned %t, launchctl calls %q; want a spawn", spawn.called, launchctl.calls)
+		}
+	})
+	t.Run("neither names an XDG_DATA_HOME", func(t *testing.T) {
+		if runtime.GOOS != "darwin" {
+			t.Skip("the default data directory is the agent's only on macOS")
+		}
+		stubDiscover(t, daemonNone, daemonRunning)
+		spawn := stubSpawn(t)
+		launchctl := stubAgent(t, "", "")
+		spec, _ := readAgent(mustAgentPath(t))
+		spec.Env = nil
+		if err := os.WriteFile(mustAgentPath(t), launchagent.Render(spec), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("XDG_DATA_HOME", "")
+		if _, _, err := ensureRunning(context.Background(), "", "", io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if spawn.called {
+			t.Error("spawned although the agent serves the default data directory")
+		}
+		if !reflect.DeepEqual(launchctl.calls, []string{"kickstart"}) {
+			t.Errorf("launchctl calls = %q, want a kickstart", launchctl.calls)
+		}
+	})
+	t.Run("a relative path to the agent's data directory", func(t *testing.T) {
+		stubDiscover(t, daemonNone, daemonRunning)
+		spawn := stubSpawn(t)
+		dataDir := t.TempDir()
+		launchctl := stubAgent(t, dataDir, "")
+		t.Chdir(filepath.Dir(dataDir))
+		if _, _, err := ensureRunning(context.Background(), filepath.Base(dataDir), "", io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if spawn.called {
+			t.Error("spawned although the agent serves the same data directory")
+		}
+		if !reflect.DeepEqual(launchctl.calls, []string{"kickstart"}) {
+			t.Errorf("launchctl calls = %q, want a kickstart", launchctl.calls)
+		}
+	})
+	t.Run("the agent records the same XDG_DATA_HOME", func(t *testing.T) {
+		stubDiscover(t, daemonNone, daemonRunning)
+		spawn := stubSpawn(t)
+		launchctl := stubAgent(t, "", "")
+		spec, _ := readAgent(mustAgentPath(t))
+		spec.Env = map[string]string{"XDG_DATA_HOME": "/xdg"}
+		if err := os.WriteFile(mustAgentPath(t), launchagent.Render(spec), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("XDG_DATA_HOME", "/xdg")
+		if _, _, err := ensureRunning(context.Background(), "", "", io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if spawn.called {
+			t.Error("spawned although the agent serves the same data directory")
+		}
+		if !reflect.DeepEqual(launchctl.calls, []string{"kickstart"}) {
+			t.Errorf("launchctl calls = %q, want a kickstart", launchctl.calls)
+		}
+	})
+}
+
+func mustAgentPath(t *testing.T) string {
+	t.Helper()
+	path, err := agentPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestEnsureRunningStartsTheAgent(t *testing.T) {
+	stubDiscover(t, daemonNone, daemonRunning)
+	spawn := stubSpawn(t)
+	launchctl := stubAgent(t, "", "")
+
+	_, didSpawn, err := ensureRunning(context.Background(), "", "", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spawn.called {
+		t.Error("spawned a daemon although the launch agent serves this data directory")
+	}
+	if !didSpawn {
+		t.Error("spawned = false, want true: this call started the daemon")
+	}
+	if want := []string{"kickstart"}; !reflect.DeepEqual(launchctl.calls, want) {
+		t.Errorf("launchctl calls = %q, want %q", launchctl.calls, want)
+	}
+}
+
+func TestEnsureRunningLoadsAnUnloadedAgent(t *testing.T) {
+	stubDiscover(t, daemonNone, daemonRunning)
+	stubSpawn(t)
+	launchctl := stubAgent(t, "", "")
+	launchctl.job = launchagent.Job{}
+
+	if _, _, err := ensureRunning(context.Background(), "", "", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(launchctl.calls) != 2 || !strings.HasPrefix(launchctl.calls[0], "bootstrap ") ||
+		launchctl.calls[1] != "kickstart" {
+		t.Errorf("launchctl calls = %q, want bootstrap then kickstart", launchctl.calls)
+	}
+}
+
+func TestEnsureRunningFallsBackWhenLaunchdRefuses(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		loaded bool
+	}{{"kickstart fails", true}, {"bootstrap fails", false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			stubDiscover(t, daemonNone, daemonRunning)
+			spawn := stubSpawn(t)
+			launchctl := stubAgent(t, "", "")
+			launchctl.job.Loaded = tt.loaded
+			launchctl.kickstartErr = errors.New("Input/output error")
+			launchctl.bootstrapErr = errors.New("Input/output error")
+			var warn strings.Builder
+
+			if _, _, err := ensureRunning(context.Background(), "", "", &warn); err != nil {
+				t.Fatal(err)
+			}
+			if !spawn.called {
+				t.Error("did not spawn a daemon after launchd refused")
+			}
+			for _, want := range []string{"homeshell: the launch agent did not start (", "; starting the daemon directly"} {
+				if !strings.Contains(warn.String(), want) {
+					t.Errorf("warning = %q, want it to contain %q", warn.String(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestEnsureRunningBypassesAnAgentForAnotherDataDir(t *testing.T) {
+	stubDiscover(t, daemonNone, daemonRunning)
+	spawn := stubSpawn(t)
+	launchctl := stubAgent(t, "", "")
+
+	if _, _, err := ensureRunning(context.Background(), "/tmp/x", "", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !spawn.called || spawn.homeDir != "/tmp/x" {
+		t.Errorf("spawn = %+v, want a spawn for /tmp/x", *spawn)
+	}
+	if len(launchctl.calls) != 0 {
+		t.Errorf("launchctl calls = %q, want none", launchctl.calls)
+	}
+}
+
+func TestEnsureRunningIgnoresTheAgentElsewhere(t *testing.T) {
+	stubDiscover(t, daemonNone, daemonRunning)
+	spawn := stubSpawn(t)
+	launchctl := stubAgent(t, "", "")
+	serviceGOOS = "linux"
+
+	if _, _, err := ensureRunning(context.Background(), "", "", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !spawn.called {
+		t.Error("did not spawn a daemon off macOS")
+	}
+	if len(launchctl.calls) != 0 {
+		t.Errorf("launchctl calls = %q, want none", launchctl.calls)
+	}
 }

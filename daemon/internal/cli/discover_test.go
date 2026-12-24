@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/eclipsesource/homeshell/daemon/internal/daemonstate"
+	"github.com/eclipsesource/homeshell/daemon/internal/launchagent"
 	"github.com/eclipsesource/homeshell/daemon/internal/persist"
 )
 
@@ -20,6 +22,18 @@ func isolateStateFile(t *testing.T) {
 	old := persist.HomeDir()
 	persist.SetHomeDir(t.TempDir())
 	t.Cleanup(func() { persist.SetHomeDir(old) })
+	isolateLaunchAgent(t)
+}
+
+// isolateLaunchAgent keeps a test away from the user's real launch agent: no
+// agent is installed and launchd knows none.
+func isolateLaunchAgent(t *testing.T) {
+	t.Helper()
+	origPath, origLaunchctl := agentPath, newLaunchctl
+	t.Cleanup(func() { agentPath, newLaunchctl = origPath, origLaunchctl })
+	missing := filepath.Join(t.TempDir(), "LaunchAgents", "none.plist")
+	agentPath = func() (string, error) { return missing, nil }
+	newLaunchctl = func() launchagent.Launchctl { return &fakeLaunchctl{} }
 }
 
 // liveDaemon starts a stub that answers GET /api/hello and records a matching

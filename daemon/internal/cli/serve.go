@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/eclipsesource/homeshell/daemon/internal/envutil"
 	"github.com/eclipsesource/homeshell/daemon/internal/filedialog"
 	"github.com/eclipsesource/homeshell/daemon/internal/git"
+	"github.com/eclipsesource/homeshell/daemon/internal/launchagent"
 	"github.com/eclipsesource/homeshell/daemon/internal/logging"
 	"github.com/eclipsesource/homeshell/daemon/internal/notify"
 	"github.com/eclipsesource/homeshell/daemon/internal/opener"
@@ -109,8 +111,23 @@ func resolveLogLevel(flagVal string) (level slog.Level, explicit bool, err error
 	return parsed, err == nil, err
 }
 
+// crashTraceback reports whether this daemon runs as the launch agent: launchd
+// names the agent in XPC_SERVICE_NAME and is the daemon's parent. There a panic
+// aborts the process, so that launchd counts it as a crash and restarts the
+// daemon, and macOS writes a crash report. Why the parent as well: the session
+// bridges pass the daemon's environment on, so a daemon started in one of the
+// agent's sessions finds the same name. Why not GOTRACEBACK in the agent's
+// environment: the bridges, and every agent and Go program they run, would
+// inherit it.
+func crashTraceback(lookupEnv func(string) string, parentPID int) bool {
+	return lookupEnv("XPC_SERVICE_NAME") == launchagent.Label && parentPID == 1
+}
+
 // runServe parses the serve flags and starts the daemon, returning an exit code.
 func runServe(env Env, args []string) int {
+	if crashTraceback(os.Getenv, os.Getppid()) {
+		debug.SetTraceback("crash")
+	}
 	flags, err := parseServeArgs(args, env.Stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {

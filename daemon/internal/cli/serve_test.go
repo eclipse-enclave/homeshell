@@ -1242,3 +1242,31 @@ func TestNonDemoStateSurvivesARestart(t *testing.T) {
 		t.Errorf("after a restart got %+v, want the project added before it", payload.Projects)
 	}
 }
+
+func TestCrashTracebackOnlyUnderTheLaunchAgent(t *testing.T) {
+	const agent = "org.eclipse.homeshell.daemon"
+	tests := []struct {
+		name      string
+		service   string
+		parentPID int
+		want      bool
+	}{
+		{name: "started by launchd as the agent", service: agent, parentPID: 1, want: true},
+		{name: "started in a session of the agent's daemon", service: agent, parentPID: 4711, want: false},
+		{name: "started by launchd as something else", service: "application.com.apple.Terminal.123", parentPID: 1, want: false},
+		{name: "no service name", service: "", parentPID: 1, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lookupEnv := func(name string) string {
+				if name == "XPC_SERVICE_NAME" {
+					return tt.service
+				}
+				return ""
+			}
+			if got := crashTraceback(lookupEnv, tt.parentPID); got != tt.want {
+				t.Errorf("crashTraceback = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
